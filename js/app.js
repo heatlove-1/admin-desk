@@ -3,7 +3,7 @@ import { $, $$, h, toast, todayStr, debounce, pad, clip } from './util.js'
 import { state, load, onChange, flush } from './store.js'
 import { applyTheme } from './theme.js'
 import { initAvatar, setAvatarOn, setNavigator, say, setExpr } from './avatar.js'
-import { renderHome, renderList, renderSchedule, renderMemo, renderSnippets, renderContacts, renderYeobi, setDeskNavigator, pasteClassify } from './views/desk.js'
+import { renderHome, renderList, renderSchedule, renderMemo, renderSnippets, renderContacts, renderYeobi, setDeskNavigator, pasteClassify, undoSnooze } from './views/desk.js'
 import { renderGongmun, setGmNavigator } from './views/gongmun.js'
 import { renderSettings } from './views/settings.js'
 import { renderFileTools, openFileActions } from './filetools.js'
@@ -189,6 +189,8 @@ function boot() {
   document.addEventListener('visibilitychange', () => { if (document.hidden) flush() })
   document.addEventListener('keydown', e => {
     if (e.altKey && e.key.toLowerCase() === 'n') { e.preventDefault(); quickAdd() }
+    const t = e.target
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !(t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA'))) { if (undoSnooze()) e.preventDefault() }
   })
   const first = location.hash.slice(1)
   go(first && first !== 'intro' ? first : 'home')

@@ -79,8 +79,9 @@ export async function onboarding(nav) {
   s.onboarded = true
   if (r && r !== 'skip') {
     s.userName = r.n; s.userCall = r.c; s.userDept = r.d; if (r.s) s.gmSender = r.s
+    s.profileAt = new Date().toISOString()
     if (r.av === 'off') s.avatarOn = false; else { s.avatarOn = true; s.avatarChar = r.av }
-    save('settings'); applyAvatar()
+    save('profile'); applyAvatar()
     if (s.avatarOn) { setExpr('wave', 3000); say((r.n ? r.n + ' ' : '') + r.c + ', 반가워요! 저는 ' + (r.av === 'f' ? '비비' : '바이브') + '예요. 오늘부터 잘 부탁드려요.', 7) }
     if (r.imp || r.auto) nav('settings')
     if (r.auto) setTimeout(() => { const a = document.querySelector('[data-autostart]'); if (a) a.scrollIntoView({ behavior: 'smooth' }) }, 400)

@@ -15,6 +15,45 @@ const prioOpts = v => PRIOS.map(p => '<option' + (p === v ? ' selected' : '') + 
 const live = a => a.filter(x => !x.done && !x.hidden)
 
 // ---------------- 공용: 항목 카드 / 편집 ----------------
+// ---- 미루기 (데스크앱과 같이: 지난 항목은 오늘 기준, 아니면 그 날짜 기준으로 n일 뒤) ----
+let lastSnooze = null
+export function snooze(it, days, toDate) {
+  const base = parseDate(it.date) || new Date()
+  const today = new Date(); today.setHours(0, 0, 0, 0)
+  const from = base < today ? today : base
+  const nd = toDate ? parseDate(toDate) : addDays(from, days)
+  if (!nd) return
+  lastSnooze = { it, date: it.date, end: it.end_date }
+  const shift = Math.round((nd - base) / 86400000)
+  it.date = ymd(nd)
+  if (it.end_date) { const e = parseDate(it.end_date); if (e) it.end_date = ymd(addDays(e, shift)) }
+  // 연동된 항목(일정↔마감)도 같이 옮깁니다.
+  for (const k of ['deadlines', 'schedules', 'tasks']) for (const x of state[k]) if (x !== it && (x.link_id === it.id || (it.link_id && x.id === it.link_id))) x.date = it.date
+  save('snooze')
+  toast(clip(it.title, 20) + ' → ' + dateLabel(it.date) + '로 미뤘습니다 (Ctrl+Z 되돌리기)', 3500)
+}
+export function undoSnooze() {
+  if (!lastSnooze) return false
+  const { it, date, end } = lastSnooze
+  it.date = date; it.end_date = end; lastSnooze = null
+  save('snooze'); toast('미루기를 되돌렸습니다.')
+  return true
+}
+async function pickSnoozeDate(it) {
+  const body = h('<div><div class="row gap wrap snz">' + [['모레', 2], ['3일 뒤', 3], ['다음 주 월요일', 'mon'], ['다음 달 1일', 'm1']].map(([l, v]) => '<button class="btn sm" data-v="' + v + '">' + l + '</button>').join('') + '</div><label class="lbl">날짜 고르기</label><input type="date" class="inp"></div>')
+  $('input', body).value = it.date || todayStr()
+  const r = await openModal({
+    title: '언제로 미룰까요?', body, buttons: [{ label: '취소', value: null }, { label: '이 날짜로', kind: 'primary', onClick: b => ({ to: $('input', b).value }) }],
+    onOpen: (b, close) => $$('[data-v]', b).forEach(x => x.onclick = () => close({ v: x.dataset.v }))
+  })
+  if (!r) return
+  const today = new Date(); today.setHours(0, 0, 0, 0)
+  if (r.to) return snooze(it, 0, r.to)
+  if (r.v === 'mon') return snooze(it, 0, ymd(addDays(today, 7 - ((today.getDay() + 6) % 7))))
+  if (r.v === 'm1') return snooze(it, 0, ymd(new Date(today.getFullYear(), today.getMonth() + 1, 1)))
+  snooze(it, +r.v)
+}
+
 function itemCard(it, kind, opt = {}) {
   const t = todayStr()
   const over = !it.done && it.date && it.date < t && kind !== '일정' && kind !== '메모'
@@ -25,12 +64,18 @@ function itemCard(it, kind, opt = {}) {
     '<div class="item-main"><div class="item-title"></div><div class="item-meta"></div>' + (it.body && opt.body !== false ? '<div class="item-body"></div>' : '') + '<div class="thumbs"></div></div>' +
     '<div class="item-side">' + (dd ? '<span class="dd' + (over ? ' red' : dd === 'D-DAY' ? ' today' : '') + '">' + dd + '</span>' : '') +
     (it.prio && it.prio !== '보통' && kind !== '메모' ? '<span class="pr">' + it.prio + '</span>' : '') +
+    (!it.done && kind !== '메모' ? '<span class="snz-btns"><button class="btn xs" data-s1 title="내일로 미루기">내일</button><button class="btn xs" data-s7 title="1주 뒤로 미루기">+1주</button><button class="btn xs" data-sx title="날짜 골라 미루기">⋯</button></span>' : '') +
     '<button class="icon-btn" data-e title="고치기">✎</button><button class="icon-btn" data-d title="지우기">🗑</button></div></div>')
   $('.item-title', el).textContent = it.title || '(제목 없음)'
   $('.item-meta', el).textContent = [kind && opt.showKind ? kind : '', meta].filter(Boolean).join(' · ')
   if (it.body && opt.body !== false) $('.item-body', el).textContent = clip(it.body, 160)
   $('.chk', el).onclick = () => toggleDone(it, kind)
   $('[data-e]', el).onclick = () => editItem(kind, it)
+  if ($('[data-s1]', el)) {
+    $('[data-s1]', el).onclick = () => snooze(it, 1)
+    $('[data-s7]', el).onclick = () => snooze(it, 7)
+    $('[data-sx]', el).onclick = () => pickSnoozeDate(it)
+  }
   $('[data-d]', el).onclick = async () => { if (await confirmBox('“' + clip(it.title, 30) + '”을(를) 지울까요?', '지우기', true)) { (it.images || []).forEach(n => imgDel(n)); removeItem(it); toast('지웠습니다.') } }
   if ((it.images || []).length) loadThumbs($('.thumbs', el), it.images)
   return el
@@ -195,8 +240,24 @@ export function renderHome(el) {
   const t = todayStr(), now = new Date()
   const overdue = live(state.deadlines.concat(state.tasks)).filter(x => x.date && x.date < t)
   const todaySc = live(state.schedules).filter(x => x.date === t || (x.end_date && x.date <= t && t <= x.end_date)).sort((a, b) => (a.time || '99').localeCompare(b.time || '99'))
+  const upSc = live(state.schedules).filter(x => { const d = parseDate(x.date); return d && x.date > t && diffDays(d, now) <= 7 }).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time))
   const week = live(state.deadlines).filter(x => { const d = parseDate(x.date); return d && diffDays(d, now) >= 0 && diffDays(d, now) <= 7 }).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time))
   const tasks = live(state.tasks).filter(x => !x.date || x.date >= t).sort((a, b) => (PR[a.prio] ?? 2) - (PR[b.prio] ?? 2))
+  // 오늘 할 일: 오늘 일정 + 오늘(또는 지난 미완료) 마감·업무 + 날짜 없는 급한 업무, 오늘 완료한 것도 함께
+  const todayList = []
+  for (const [kind, arr] of [['일정', state.schedules], ['마감', state.deadlines], ['업무', state.tasks]]) {
+    for (const x of arr) {
+      if (x.hidden) continue
+      let ok
+      if (kind === '일정') ok = x.date === t || (x.end_date && x.date <= t && t <= x.end_date)
+      else ok = (x.date && (x.date === t || (x.date < t && !x.done))) || (!x.date && ['긴급', '높음'].includes(x.prio) && !x.done)
+      if (ok) todayList.push([kind, x])
+    }
+  }
+  todayList.sort((a, b) => (a[1].done - b[1].done) || ((a[1].date === t) - (b[1].date === t)) * -1 || (a[1].time || '99').localeCompare(b[1].time || '99') || (PR[a[1].prio] ?? 2) - (PR[b[1].prio] ?? 2))
+  const tmr = ymd(addDays(now, 1))
+  const tmrN = [...state.schedules, ...state.deadlines, ...state.tasks].filter(x => !x.done && !x.hidden && x.date === tmr).length
+  const doneN = todayList.filter(e => e[1].done).length
   const nm = (state.settings.userName || '').trim()
   el.innerHTML = ''
   const page = h(`<div class="page home">
@@ -208,14 +269,16 @@ export function renderHome(el) {
         <button class="tile" data-go="files"><span>🧰</span><b>파일 도구</b><small>용량 줄이기·PDF·합치기</small></button>
         <button class="tile" data-go="yeobi"><span>🚗</span><b>여비정산</b><small>출장문서 생성기</small></button>
       </div></div>
+    <div class="card today-card"><div class="row between wrap gap"><h3>🔥 오늘 할 일 <span class="pill today-pill">${todayList.length - doneN}건 남음 · ${doneN}/${todayList.length} 완료 · 내일 ${tmrN}건</span></h3>
+      <div class="progress"><i style="width:${todayList.length ? Math.round(doneN / todayList.length * 100) : 0}%"></i></div></div><div data-l="today"></div></div>
     <div class="card paste-card"><div class="row between"><h3>📥 붙여넣어 등록</h3><span class="muted small">공문·메신저 글을 붙여 넣으면 마감/일정/업무로 정리합니다 (Ctrl+Enter)</span></div>
       <textarea class="inp" rows="3" data-paste placeholder="예) 2027학년도 학교운동부 운영계획을 12. 18.(금)까지 업무관리시스템으로 제출하여 주시기 바랍니다."></textarea>
       <div class="row gap"><button class="btn primary" data-go-paste>정리해서 등록</button><button class="btn" data-new>＋ 직접 추가</button></div></div>
     <div class="grid2">
-      <div class="card"><h3>📅 오늘 일정</h3><div data-l="sc"></div></div>
+      <div class="card"><h3>📅 다가오는 일정 <small class="muted">내일부터 7일</small></h3><div data-l="sc"></div></div>
       <div class="card"><h3>⏰ 7일 안 마감</h3><div data-l="dl"></div></div>
       <div class="card"><h3>☑ 할 일</h3><div data-l="tk"></div></div>
-      <div class="card ${overdue.length ? 'warn' : ''}"><h3>⚠ 기한 지남</h3><div data-l="ov"></div></div>
+      <div class="card"><h3>📝 최근 메모</h3><div data-l="ov"></div></div>
     </div>
     <div class="card"><h3>🤖 AI 바로가기</h3><div class="ai-links">${AI_SITES.map(s => '<a class="ai-link" style="--c:' + s.color + '" href="' + s.url + '" target="_blank" rel="noopener"><b>' + s.name + '</b><small>새 탭에서 열기</small></a>').join('')}</div></div>
   </div>`)
@@ -226,10 +289,13 @@ export function renderHome(el) {
     arr.slice(0, 8).forEach(x => box.appendChild(itemCard(x, typeof kind === 'function' ? kind(x) : kind, { body: false, showKind: typeof kind === 'function' })))
     if (arr.length > 8) box.appendChild(h('<p class="muted small">외 ' + (arr.length - 8) + '건</p>'))
   }
-  fill('sc', todaySc, '일정', '오늘 일정이 없습니다.')
+  const tbox = $('[data-l=today]', page)
+  if (!todayList.length) tbox.innerHTML = '<p class="muted small">오늘 할 일이 없습니다. 붙여넣어 등록하거나 [＋ 빠른 등록]을 눌러 보세요.</p>'
+  todayList.forEach(([k, x]) => tbox.appendChild(itemCard(x, k, { body: false, showKind: true })))
+  fill('sc', upSc, '일정', '다가오는 일정이 없습니다.')
   fill('dl', week, '마감', '7일 안 마감이 없습니다.')
-  fill('tk', tasks, '업무', '할 일이 없습니다.')
-  fill('ov', overdue, x => state.deadlines.includes(x) ? '마감' : '업무', '기한 지난 일이 없습니다. 👍')
+  fill('tk', tasks.filter(x => !todayList.some(e => e[1] === x)), '업무', '할 일이 없습니다.')
+  fill('ov', live(state.memos).sort((a, b) => (b.pinned - a.pinned) || String(b.ts).localeCompare(String(a.ts))).slice(0, 4), '메모', '메모가 없습니다.')
   $$('[data-go]', page).forEach(b => b.onclick = () => nav(b.dataset.go))
   const ta = $('[data-paste]', page)
   const go = () => { if (ta.value.trim()) { pasteClassify(ta.value); ta.value = '' } }

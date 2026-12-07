@@ -6,6 +6,28 @@ import { qrSvg } from './qr.js'
 import { APP, IS_DEMO } from './config.js'
 
 const SYNC_KEYS = DATA_KEYS
+// 기기마다 다시 묻지 않도록 함께 넘기는 사용자 정보(글자 크기·테마 같은 화면 설정은 기기별)
+export const PROFILE_KEYS = ['userName', 'userCall', 'userDept', 'gmSender', 'avatarChar', 'avatarName']
+function localProfile() {
+  const s = state.settings
+  const p = Object.fromEntries(PROFILE_KEYS.map(k => [k, s[k] ?? '']))
+  p.at = s.profileAt || ''
+  p.set = !!s.onboarded
+  return p
+}
+function pickProfile(local, remote) {
+  if (!remote) return local
+  if (!local.set) return remote                      // 이 기기에서 아직 등록 안 함 → 다른 기기 정보
+  if (!remote.set) return local
+  return (local.at || '') >= (remote.at || '') ? local : remote
+}
+function applyProfile(p) {
+  if (!p) return
+  const s = state.settings
+  for (const k of PROFILE_KEYS) if (p[k] !== undefined) s[k] = p[k]
+  s.profileAt = p.at || s.profileAt || ''
+  if (p.set) s.onboarded = true
+}
 let busy = false
 let lastAt = 0
 const listeners = new Set()
@@ -24,6 +46,12 @@ export function scriptCode(key) {
 // 아래 KEY 는 내 앱에서 만든 비밀 열쇠입니다. 다른 사람에게 알려 주지 마세요.
 const KEY = '${key}';
 const FILE_NAME = '${APP.name}_동기화.json';
+
+// 처음 한 번: 위쪽 함수 목록에서 '권한확인'을 고르고 ▶ 실행 → 권한 허용. (그 뒤 배포)
+function 권한확인() {
+  const f = getFile_();
+  Logger.log('준비 완료: ' + f.getName() + ' 파일을 만들었습니다. 이제 [배포 → 새 배포]를 하세요.');
+}
 
 function doGet() {
   return out({ ok: true, app: 'AD sync', msg: '동기화 주소가 맞습니다. 이 주소를 앱의 [설정 → 폰·PC 동기화]에 붙여 넣으세요.' });
@@ -138,15 +166,20 @@ export async function syncNow({ silent = false } = {}) {
     let remote = await call({ action: 'get' })
     for (let tries = 0; tries < 4; tries++) {
       const merged = merge3(pick(), base, remote.data)
-      const changedRemote = !same(merged, Object.fromEntries(SYNC_KEYS.map(k => [k, ((remote.data || {})[k]) || []])))
+      const prof = pickProfile(localProfile(), (remote.data || {}).profile)
+      const changedRemote = !same(merged, Object.fromEntries(SYNC_KEYS.map(k => [k, ((remote.data || {})[k]) || []]))) || !same(prof, (remote.data || {}).profile)
+      merged.profile = prof
       let rev = remote.rev
       if (changedRemote || !remote.data) {
         const put = await call({ action: 'put', baseRev: remote.rev, data: merged })
         if (put.conflict) { remote = put; continue }
         rev = put.rev
       }
-      const changedLocal = !same(merged, pick())
+      const profChanged = !same(prof, localProfile())
+      const changedLocal = !same(Object.fromEntries(SYNC_KEYS.map(k => [k, merged[k]])), pick()) || profChanged
       for (const k of SYNC_KEYS) state[k] = merged[k]
+      if (profChanged) applyProfile(prof)
+      delete merged.profile
       await kvSet('syncBase', merged)
       state.settings.syncRev = rev
       state.settings.lastSync = nowStamp()

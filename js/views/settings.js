@@ -62,7 +62,7 @@ export function renderSettings(el) {
   el.appendChild(page)
   $$('[data-s]', page).forEach(i => {
     i.value = s[i.dataset.s] ?? ''
-    i.addEventListener('change', () => { s[i.dataset.s] = i.value.trim(); save('settings'); if (i.dataset.s.startsWith('avatar')) applyAvatar() })
+    i.addEventListener('change', () => { s[i.dataset.s] = i.value.trim(); if (SY.PROFILE_KEYS.includes(i.dataset.s)) { s.profileAt = new Date().toISOString(); save('profile') } else save('settings'); if (i.dataset.s.startsWith('avatar')) applyAvatar() })
   })
   $$('[data-c]', page).forEach(i => {
     i.checked = !!s[i.dataset.c]
@@ -144,9 +144,8 @@ function drawSync(page) {
     <ol class="steps small">
       <li><button class="btn sm primary" data-code>① 코드 복사</button> (내 비밀 열쇠가 들어 있는 코드)</li>
       <li><a href="https://script.google.com/home/projects/create" target="_blank" rel="noopener">② 구글 앱스크립트 새 프로젝트 열기 ↗</a> → 원래 있던 글을 지우고 <b>붙여넣기</b> → 💾 저장</li>
-      <li>오른쪽 위 <b>배포 → 새 배포</b> → 톱니(⚙)에서 <b>웹 앱</b> 선택</li>
-      <li><b>다음 사용자로서 실행: 나</b> · <b>액세스 권한: 모든 사용자</b> → <b>배포</b></li>
-      <li>권한 확인 창 → 내 계정 → (확인되지 않은 앱 화면이면 <b>고급 → 이동</b>) → <b>허용</b></li>
+      <li>위쪽 함수 칸에서 <b>권한확인</b>을 고르고 <b>▶ 실행</b> → 권한 검토 → 내 계정 → (확인되지 않은 앱이면 <b>고급 → 이동</b>) → <b>허용</b><br><small class="muted">'OAuth client is not fully created yet'이 뜨면 구글이 준비 중인 것이라 5~10분 뒤 다시 ▶ 실행</small></li>
+      <li>오른쪽 위 <b>배포 → 새 배포</b> → 톱니(⚙)에서 <b>웹 앱</b> → <b>실행: 나</b> · <b>액세스 권한: 모든 사용자</b> → <b>배포</b></li>
       <li>나온 <b>웹 앱 URL</b>을 복사해 아래에 붙여 넣고 [연결]</li></ol>
     <div class="row gap"><input class="inp grow" data-url placeholder="https://script.google.com/macros/s/…/exec"><button class="btn primary" data-connect>연결</button></div>
     <p class="muted small">※ '모든 사용자'로 열어도 비밀 열쇠가 맞아야만 자료를 읽고 쓸 수 있습니다.</p>`

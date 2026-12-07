@@ -2271,17 +2271,68 @@
   var timeOpts = (v) => TIMES.map((t2) => "<option" + (t2 === v ? " selected" : "") + ' value="' + t2 + '">' + (t2 || "시간 없음") + "</option>").join("");
   var prioOpts = (v) => PRIOS.map((p) => "<option" + (p === v ? " selected" : "") + ">" + p + "</option>").join("");
   var live = (a) => a.filter((x) => !x.done && !x.hidden);
+  var lastSnooze = null;
+  function snooze(it, days, toDate) {
+    const base2 = parseDate(it.date) || /* @__PURE__ */ new Date();
+    const today = /* @__PURE__ */ new Date();
+    today.setHours(0, 0, 0, 0);
+    const from = base2 < today ? today : base2;
+    const nd = toDate ? parseDate(toDate) : addDays(from, days);
+    if (!nd) return;
+    lastSnooze = { it, date: it.date, end: it.end_date };
+    const shift = Math.round((nd - base2) / 864e5);
+    it.date = ymd(nd);
+    if (it.end_date) {
+      const e = parseDate(it.end_date);
+      if (e) it.end_date = ymd(addDays(e, shift));
+    }
+    for (const k of ["deadlines", "schedules", "tasks"]) for (const x of state[k]) if (x !== it && (x.link_id === it.id || it.link_id && x.id === it.link_id)) x.date = it.date;
+    save("snooze");
+    toast(clip(it.title, 20) + " → " + dateLabel(it.date) + "로 미뤘습니다 (Ctrl+Z 되돌리기)", 3500);
+  }
+  function undoSnooze() {
+    if (!lastSnooze) return false;
+    const { it, date, end } = lastSnooze;
+    it.date = date;
+    it.end_date = end;
+    lastSnooze = null;
+    save("snooze");
+    toast("미루기를 되돌렸습니다.");
+    return true;
+  }
+  async function pickSnoozeDate(it) {
+    const body = h('<div><div class="row gap wrap snz">' + [["모레", 2], ["3일 뒤", 3], ["다음 주 월요일", "mon"], ["다음 달 1일", "m1"]].map(([l, v]) => '<button class="btn sm" data-v="' + v + '">' + l + "</button>").join("") + '</div><label class="lbl">날짜 고르기</label><input type="date" class="inp"></div>');
+    $("input", body).value = it.date || todayStr();
+    const r = await openModal({
+      title: "언제로 미룰까요?",
+      body,
+      buttons: [{ label: "취소", value: null }, { label: "이 날짜로", kind: "primary", onClick: (b) => ({ to: $("input", b).value }) }],
+      onOpen: (b, close) => $$("[data-v]", b).forEach((x) => x.onclick = () => close({ v: x.dataset.v }))
+    });
+    if (!r) return;
+    const today = /* @__PURE__ */ new Date();
+    today.setHours(0, 0, 0, 0);
+    if (r.to) return snooze(it, 0, r.to);
+    if (r.v === "mon") return snooze(it, 0, ymd(addDays(today, 7 - (today.getDay() + 6) % 7)));
+    if (r.v === "m1") return snooze(it, 0, ymd(new Date(today.getFullYear(), today.getMonth() + 1, 1)));
+    snooze(it, +r.v);
+  }
   function itemCard(it, kind, opt = {}) {
     const t2 = todayStr();
     const over = !it.done && it.date && it.date < t2 && kind !== "일정" && kind !== "메모";
     const dd = it.date && kind !== "메모" ? ddayText(it.date) : "";
     const meta = [it.date ? dateLabel(it.date) + (it.end_date ? "~" + dateLabel(it.end_date) : "") : "", it.time, it.place, it.repeat ? "🔁" + it.repeat : ""].filter(Boolean).join(" · ");
-    const el = h('<div class="item p' + (PR[it.prio] ?? 2) + (it.done ? " done" : "") + (over ? " over" : "") + '"><button class="chk" title="완료">' + (it.done ? "✓" : "") + '</button><div class="item-main"><div class="item-title"></div><div class="item-meta"></div>' + (it.body && opt.body !== false ? '<div class="item-body"></div>' : "") + '<div class="thumbs"></div></div><div class="item-side">' + (dd ? '<span class="dd' + (over ? " red" : dd === "D-DAY" ? " today" : "") + '">' + dd + "</span>" : "") + (it.prio && it.prio !== "보통" && kind !== "메모" ? '<span class="pr">' + it.prio + "</span>" : "") + '<button class="icon-btn" data-e title="고치기">✎</button><button class="icon-btn" data-d title="지우기">🗑</button></div></div>');
+    const el = h('<div class="item p' + (PR[it.prio] ?? 2) + (it.done ? " done" : "") + (over ? " over" : "") + '"><button class="chk" title="완료">' + (it.done ? "✓" : "") + '</button><div class="item-main"><div class="item-title"></div><div class="item-meta"></div>' + (it.body && opt.body !== false ? '<div class="item-body"></div>' : "") + '<div class="thumbs"></div></div><div class="item-side">' + (dd ? '<span class="dd' + (over ? " red" : dd === "D-DAY" ? " today" : "") + '">' + dd + "</span>" : "") + (it.prio && it.prio !== "보통" && kind !== "메모" ? '<span class="pr">' + it.prio + "</span>" : "") + (!it.done && kind !== "메모" ? '<span class="snz-btns"><button class="btn xs" data-s1 title="내일로 미루기">내일</button><button class="btn xs" data-s7 title="1주 뒤로 미루기">+1주</button><button class="btn xs" data-sx title="날짜 골라 미루기">⋯</button></span>' : "") + '<button class="icon-btn" data-e title="고치기">✎</button><button class="icon-btn" data-d title="지우기">🗑</button></div></div>');
     $(".item-title", el).textContent = it.title || "(제목 없음)";
     $(".item-meta", el).textContent = [kind && opt.showKind ? kind : "", meta].filter(Boolean).join(" · ");
     if (it.body && opt.body !== false) $(".item-body", el).textContent = clip(it.body, 160);
     $(".chk", el).onclick = () => toggleDone(it, kind);
     $("[data-e]", el).onclick = () => editItem(kind, it);
+    if ($("[data-s1]", el)) {
+      $("[data-s1]", el).onclick = () => snooze(it, 1);
+      $("[data-s7]", el).onclick = () => snooze(it, 7);
+      $("[data-sx]", el).onclick = () => pickSnoozeDate(it);
+    }
     $("[data-d]", el).onclick = async () => {
       if (await confirmBox("“" + clip(it.title, 30) + "”을(를) 지울까요?", "지우기", true)) {
         (it.images || []).forEach((n) => imgDel(n));
@@ -2521,11 +2572,29 @@
     const t2 = todayStr(), now = /* @__PURE__ */ new Date();
     const overdue = live(state.deadlines.concat(state.tasks)).filter((x) => x.date && x.date < t2);
     const todaySc = live(state.schedules).filter((x) => x.date === t2 || x.end_date && x.date <= t2 && t2 <= x.end_date).sort((a, b) => (a.time || "99").localeCompare(b.time || "99"));
+    const upSc = live(state.schedules).filter((x) => {
+      const d = parseDate(x.date);
+      return d && x.date > t2 && diffDays(d, now) <= 7;
+    }).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
     const week = live(state.deadlines).filter((x) => {
       const d = parseDate(x.date);
       return d && diffDays(d, now) >= 0 && diffDays(d, now) <= 7;
     }).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
     const tasks = live(state.tasks).filter((x) => !x.date || x.date >= t2).sort((a, b) => (PR[a.prio] ?? 2) - (PR[b.prio] ?? 2));
+    const todayList = [];
+    for (const [kind, arr] of [["일정", state.schedules], ["마감", state.deadlines], ["업무", state.tasks]]) {
+      for (const x of arr) {
+        if (x.hidden) continue;
+        let ok;
+        if (kind === "일정") ok = x.date === t2 || x.end_date && x.date <= t2 && t2 <= x.end_date;
+        else ok = x.date && (x.date === t2 || x.date < t2 && !x.done) || !x.date && ["긴급", "높음"].includes(x.prio) && !x.done;
+        if (ok) todayList.push([kind, x]);
+      }
+    }
+    todayList.sort((a, b) => a[1].done - b[1].done || ((a[1].date === t2) - (b[1].date === t2)) * -1 || (a[1].time || "99").localeCompare(b[1].time || "99") || (PR[a[1].prio] ?? 2) - (PR[b[1].prio] ?? 2));
+    const tmr = ymd(addDays(now, 1));
+    const tmrN = [...state.schedules, ...state.deadlines, ...state.tasks].filter((x) => !x.done && !x.hidden && x.date === tmr).length;
+    const doneN = todayList.filter((e) => e[1].done).length;
     const nm = (state.settings.userName || "").trim();
     el.innerHTML = "";
     const page = h(`<div class="page home">
@@ -2537,14 +2606,16 @@
         <button class="tile" data-go="files"><span>🧰</span><b>파일 도구</b><small>용량 줄이기·PDF·합치기</small></button>
         <button class="tile" data-go="yeobi"><span>🚗</span><b>여비정산</b><small>출장문서 생성기</small></button>
       </div></div>
+    <div class="card today-card"><div class="row between wrap gap"><h3>🔥 오늘 할 일 <span class="pill today-pill">${todayList.length - doneN}건 남음 · ${doneN}/${todayList.length} 완료 · 내일 ${tmrN}건</span></h3>
+      <div class="progress"><i style="width:${todayList.length ? Math.round(doneN / todayList.length * 100) : 0}%"></i></div></div><div data-l="today"></div></div>
     <div class="card paste-card"><div class="row between"><h3>📥 붙여넣어 등록</h3><span class="muted small">공문·메신저 글을 붙여 넣으면 마감/일정/업무로 정리합니다 (Ctrl+Enter)</span></div>
       <textarea class="inp" rows="3" data-paste placeholder="예) 2027학년도 학교운동부 운영계획을 12. 18.(금)까지 업무관리시스템으로 제출하여 주시기 바랍니다."></textarea>
       <div class="row gap"><button class="btn primary" data-go-paste>정리해서 등록</button><button class="btn" data-new>＋ 직접 추가</button></div></div>
     <div class="grid2">
-      <div class="card"><h3>📅 오늘 일정</h3><div data-l="sc"></div></div>
+      <div class="card"><h3>📅 다가오는 일정 <small class="muted">내일부터 7일</small></h3><div data-l="sc"></div></div>
       <div class="card"><h3>⏰ 7일 안 마감</h3><div data-l="dl"></div></div>
       <div class="card"><h3>☑ 할 일</h3><div data-l="tk"></div></div>
-      <div class="card ${overdue.length ? "warn" : ""}"><h3>⚠ 기한 지남</h3><div data-l="ov"></div></div>
+      <div class="card"><h3>📝 최근 메모</h3><div data-l="ov"></div></div>
     </div>
     <div class="card"><h3>🤖 AI 바로가기</h3><div class="ai-links">${AI_SITES.map((s) => '<a class="ai-link" style="--c:' + s.color + '" href="' + s.url + '" target="_blank" rel="noopener"><b>' + s.name + "</b><small>새 탭에서 열기</small></a>").join("")}</div></div>
   </div>`);
@@ -2558,10 +2629,13 @@
       arr.slice(0, 8).forEach((x) => box.appendChild(itemCard(x, typeof kind === "function" ? kind(x) : kind, { body: false, showKind: typeof kind === "function" })));
       if (arr.length > 8) box.appendChild(h('<p class="muted small">외 ' + (arr.length - 8) + "건</p>"));
     };
-    fill("sc", todaySc, "일정", "오늘 일정이 없습니다.");
+    const tbox = $("[data-l=today]", page);
+    if (!todayList.length) tbox.innerHTML = '<p class="muted small">오늘 할 일이 없습니다. 붙여넣어 등록하거나 [＋ 빠른 등록]을 눌러 보세요.</p>';
+    todayList.forEach(([k, x]) => tbox.appendChild(itemCard(x, k, { body: false, showKind: true })));
+    fill("sc", upSc, "일정", "다가오는 일정이 없습니다.");
     fill("dl", week, "마감", "7일 안 마감이 없습니다.");
-    fill("tk", tasks, "업무", "할 일이 없습니다.");
-    fill("ov", overdue, (x) => state.deadlines.includes(x) ? "마감" : "업무", "기한 지난 일이 없습니다. 👍");
+    fill("tk", tasks.filter((x) => !todayList.some((e) => e[1] === x)), "업무", "할 일이 없습니다.");
+    fill("ov", live(state.memos).sort((a, b) => b.pinned - a.pinned || String(b.ts).localeCompare(String(a.ts))).slice(0, 4), "메모", "메모가 없습니다.");
     $$("[data-go]", page).forEach((b) => b.onclick = () => nav2(b.dataset.go));
     const ta = $("[data-paste]", page);
     const go2 = () => {
@@ -4709,6 +4783,27 @@ ${MASK_NOTE}`;
   // js/sync.js
   init_config();
   var SYNC_KEYS = DATA_KEYS;
+  var PROFILE_KEYS = ["userName", "userCall", "userDept", "gmSender", "avatarChar", "avatarName"];
+  function localProfile() {
+    const s = state.settings;
+    const p = Object.fromEntries(PROFILE_KEYS.map((k) => [k, s[k] ?? ""]));
+    p.at = s.profileAt || "";
+    p.set = !!s.onboarded;
+    return p;
+  }
+  function pickProfile(local, remote) {
+    if (!remote) return local;
+    if (!local.set) return remote;
+    if (!remote.set) return local;
+    return (local.at || "") >= (remote.at || "") ? local : remote;
+  }
+  function applyProfile(p) {
+    if (!p) return;
+    const s = state.settings;
+    for (const k of PROFILE_KEYS) if (p[k] !== void 0) s[k] = p[k];
+    s.profileAt = p.at || s.profileAt || "";
+    if (p.set) s.onboarded = true;
+  }
   var busy2 = false;
   var lastAt = 0;
   var listeners2 = /* @__PURE__ */ new Set();
@@ -4733,6 +4828,12 @@ ${MASK_NOTE}`;
 // 아래 KEY 는 내 앱에서 만든 비밀 열쇠입니다. 다른 사람에게 알려 주지 마세요.
 const KEY = '${key}';
 const FILE_NAME = '${APP.name}_동기화.json';
+
+// 처음 한 번: 위쪽 함수 목록에서 '권한확인'을 고르고 ▶ 실행 → 권한 허용. (그 뒤 배포)
+function 권한확인() {
+  const f = getFile_();
+  Logger.log('준비 완료: ' + f.getName() + ' 파일을 만들었습니다. 이제 [배포 → 새 배포]를 하세요.');
+}
 
 function doGet() {
   return out({ ok: true, app: 'AD sync', msg: '동기화 주소가 맞습니다. 이 주소를 앱의 [설정 → 폰·PC 동기화]에 붙여 넣으세요.' });
@@ -4846,7 +4947,9 @@ function out(o) {
       let remote = await call2({ action: "get" });
       for (let tries = 0; tries < 4; tries++) {
         const merged = merge3(pick(), base2, remote.data);
-        const changedRemote = !same(merged, Object.fromEntries(SYNC_KEYS.map((k) => [k, (remote.data || {})[k] || []])));
+        const prof = pickProfile(localProfile(), (remote.data || {}).profile);
+        const changedRemote = !same(merged, Object.fromEntries(SYNC_KEYS.map((k) => [k, (remote.data || {})[k] || []]))) || !same(prof, (remote.data || {}).profile);
+        merged.profile = prof;
         let rev = remote.rev;
         if (changedRemote || !remote.data) {
           const put = await call2({ action: "put", baseRev: remote.rev, data: merged });
@@ -4856,8 +4959,11 @@ function out(o) {
           }
           rev = put.rev;
         }
-        const changedLocal = !same(merged, pick());
+        const profChanged = !same(prof, localProfile());
+        const changedLocal = !same(Object.fromEntries(SYNC_KEYS.map((k) => [k, merged[k]])), pick()) || profChanged;
         for (const k of SYNC_KEYS) state[k] = merged[k];
+        if (profChanged) applyProfile(prof);
+        delete merged.profile;
         await kvSet("syncBase", merged);
         state.settings.syncRev = rev;
         state.settings.lastSync = nowStamp();
@@ -4991,7 +5097,10 @@ function out(o) {
       i.value = s[i.dataset.s] ?? "";
       i.addEventListener("change", () => {
         s[i.dataset.s] = i.value.trim();
-        save("settings");
+        if (PROFILE_KEYS.includes(i.dataset.s)) {
+          s.profileAt = (/* @__PURE__ */ new Date()).toISOString();
+          save("profile");
+        } else save("settings");
         if (i.dataset.s.startsWith("avatar")) applyAvatar();
       });
     });
@@ -5138,9 +5247,8 @@ function out(o) {
     <ol class="steps small">
       <li><button class="btn sm primary" data-code>① 코드 복사</button> (내 비밀 열쇠가 들어 있는 코드)</li>
       <li><a href="https://script.google.com/home/projects/create" target="_blank" rel="noopener">② 구글 앱스크립트 새 프로젝트 열기 ↗</a> → 원래 있던 글을 지우고 <b>붙여넣기</b> → 💾 저장</li>
-      <li>오른쪽 위 <b>배포 → 새 배포</b> → 톱니(⚙)에서 <b>웹 앱</b> 선택</li>
-      <li><b>다음 사용자로서 실행: 나</b> · <b>액세스 권한: 모든 사용자</b> → <b>배포</b></li>
-      <li>권한 확인 창 → 내 계정 → (확인되지 않은 앱 화면이면 <b>고급 → 이동</b>) → <b>허용</b></li>
+      <li>위쪽 함수 칸에서 <b>권한확인</b>을 고르고 <b>▶ 실행</b> → 권한 검토 → 내 계정 → (확인되지 않은 앱이면 <b>고급 → 이동</b>) → <b>허용</b><br><small class="muted">'OAuth client is not fully created yet'이 뜨면 구글이 준비 중인 것이라 5~10분 뒤 다시 ▶ 실행</small></li>
+      <li>오른쪽 위 <b>배포 → 새 배포</b> → 톱니(⚙)에서 <b>웹 앱</b> → <b>실행: 나</b> · <b>액세스 권한: 모든 사용자</b> → <b>배포</b></li>
       <li>나온 <b>웹 앱 URL</b>을 복사해 아래에 붙여 넣고 [연결]</li></ol>
     <div class="row gap"><input class="inp grow" data-url placeholder="https://script.google.com/macros/s/…/exec"><button class="btn primary" data-connect>연결</button></div>
     <p class="muted small">※ '모든 사용자'로 열어도 비밀 열쇠가 맞아야만 자료를 읽고 쓸 수 있습니다.</p>`;
@@ -5311,12 +5419,13 @@ function out(o) {
       s.userCall = r.c;
       s.userDept = r.d;
       if (r.s) s.gmSender = r.s;
+      s.profileAt = (/* @__PURE__ */ new Date()).toISOString();
       if (r.av === "off") s.avatarOn = false;
       else {
         s.avatarOn = true;
         s.avatarChar = r.av;
       }
-      save("settings");
+      save("profile");
       applyAvatar();
       if (s.avatarOn) {
         setExpr("wave", 3e3);
@@ -5623,6 +5732,10 @@ function out(o) {
       if (e.altKey && e.key.toLowerCase() === "n") {
         e.preventDefault();
         quickAdd();
+      }
+      const t2 = e.target;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !(t2 && (t2.tagName === "INPUT" || t2.tagName === "TEXTAREA"))) {
+        if (undoSnooze()) e.preventDefault();
       }
     });
     const first = location.hash.slice(1);
