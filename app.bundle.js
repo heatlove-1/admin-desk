@@ -334,7 +334,7 @@
         sub: "Admin Desk",
         tagline: "교육행정 업무 데스크 · 행정직·관리직용",
         version: "1.0",
-        build: "1207.1752",
+        build: "1207.1759",
         // 묶을 때 날짜·시각이 들어갑니다(새 버전이 적용됐는지 확인용)
         credit: "Made by SmartVibe",
         maker: "SmartVibe",
@@ -464,12 +464,12 @@
   }
   async function dailyBackup() {
     const today = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
-    const list = await kvGet("backups") || [];
-    if (list.length && list[0].day === today) return;
+    const list2 = await kvGet("backups") || [];
+    if (list2.length && list2[0].day === today) return;
     const has = DATA_KEYS.some((k) => state[k].length);
     if (!has) return;
-    list.unshift({ day: today, at: nowStamp(), data: exportObject(false) });
-    await kvSet("backups", list.slice(0, 7));
+    list2.unshift({ day: today, at: nowStamp(), data: exportObject(false) });
+    await kvSet("backups", list2.slice(0, 7));
   }
   async function listBackups() {
     return await kvGet("backups") || [];
@@ -577,7 +577,7 @@
       imgGet = (k) => tx("images", "readonly", (s) => s.get(k));
       imgDel = (k) => tx("images", "readwrite", (s) => s.delete(k));
       imgKeys = () => tx("images", "readonly", (s) => s.getAllKeys());
-      DATA_KEYS = ["deadlines", "schedules", "tasks", "memos", "snippets", "contacts", "alarms"];
+      DATA_KEYS = ["deadlines", "schedules", "tasks", "memos", "snippets", "contacts", "alarms", "collects"];
       DEFAULT_SETTINGS = {
         theme: "light",
         fontSize: 15,
@@ -611,6 +611,7 @@
         snippets: [],
         contacts: [],
         alarms: [],
+        collects: [],
         gmHistory: [],
         settings: { ...DEFAULT_SETTINGS },
         gcal: {}
@@ -619,6 +620,195 @@
       saveTimer = null;
       KIND_KEY = { 마감: "deadlines", 일정: "schedules", 업무: "tasks", 메모: "memos" };
       KIND_PREFIX = { 마감: "dl", 일정: "sc", 업무: "tk", 메모: "mm" };
+    }
+  });
+
+  // js/names.js
+  function normName(s) {
+    return String(s || "").replace(/\.[^.]{1,5}$/, "").replace(/부산광역시|광역시|특별시|특별자치시|특별자치도/g, "").replace(/[\s_\-–—()[\]【】{}<>〈〉「」『』.,·ㆍ~!@#$%^&*+=|\\/:;'"`]/g, "");
+  }
+  function nameVariants(name) {
+    const n = normName(name);
+    const v = /* @__PURE__ */ new Set([n]);
+    const rules = [[/여자고등학교$/, "여고"], [/여자중학교$/, "여중"], [/고등학교$/, "고"], [/중학교$/, "중"], [/초등학교$/, "초"], [/교육지원청$/, "교육지원청"], [/학교$/, ""]];
+    for (const [re, rep] of rules) if (re.test(n)) {
+      const s = n.replace(re, rep);
+      if (s.length >= 2) v.add(s);
+    }
+    const m = /^(.+?)(여고|여중|고|중|초)$/.exec(n);
+    if (m) {
+      const full = { 여고: "여자고등학교", 여중: "여자중학교", 고: "고등학교", 중: "중학교", 초: "초등학교" }[m[2]];
+      v.add(m[1] + full);
+    }
+    return [...v].filter((x) => x.length >= 2);
+  }
+  function matchTarget(text2, targets) {
+    const t2 = normName(text2);
+    let best = null, bestLen = 0, tie = [];
+    for (const tg of targets) {
+      for (const v of nameVariants(tg)) {
+        let at = t2.indexOf(v);
+        while (at >= 0) {
+          const next = t2[at + v.length] || "";
+          const shortAbbr = /(고|중|초|여고|여중)$/.test(v) && !/(학교)$/.test(v);
+          const rest = t2.slice(at + v.length);
+          const looksOther = /^[가-힣]{1,4}?(초등학교|중학교|고등학교|초|중|고|여고|여중)/.test(rest) && !/^(등|학교|정산|결과|계획|신청|보고|운영|제출|명단|서식|붙임|파일|자료|최종|수정|사본|꿈나무|운동부|체육)/.test(rest);
+          void next;
+          if (!(shortAbbr && looksOther)) {
+            if (v.length > bestLen) {
+              best = tg;
+              bestLen = v.length;
+              tie = [tg];
+            } else if (v.length === bestLen && best !== tg && !tie.includes(tg)) tie.push(tg);
+            break;
+          }
+          at = t2.indexOf(v, at + 1);
+        }
+      }
+    }
+    return best ? { target: best, ambiguous: tie.length > 1 ? tie : null } : null;
+  }
+  function extractOrg(text2) {
+    const s = String(text2 || "").replace(/\.[^.]{1,5}$/, "").replace(/[_\-()[\]]/g, " ");
+    const m = /([가-힣]{1,14}?(?:여자고등학교|여자중학교|고등학교|중학교|초등학교|유치원|교육지원청|여고|여중|학교|고|중|초))(?![가-힣])/.exec(s);
+    return m ? m[1] : "";
+  }
+  function parseTargets(text2) {
+    const out = [], seen = /* @__PURE__ */ new Set();
+    for (const raw of String(text2 || "").replace(/\r/g, "").split("\n")) {
+      const line = raw.trim();
+      if (!line) continue;
+      const cells = line.includes("	") ? line.split("	") : line.split(/\s*[,，]\s*/);
+      let name = (cells[0] || "").trim().replace(/^\d+[.)]?\s*/, "");
+      if (!name || /^(학교명|기관명|이름|번호|연번|순번)$/.test(name)) continue;
+      const phone = (cells.slice(1).join(" ").match(/0\d{1,2}-?\d{3,4}-?\d{4}/) || [""])[0];
+      const note = cells.slice(1).join(" ").replace(phone, "").trim();
+      const key = normName(name);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ name, phone, note });
+    }
+    return out;
+  }
+  var init_names = __esm({
+    "js/names.js"() {
+    }
+  });
+
+  // js/renamer.js
+  var renamer_exports = {};
+  __export(renamer_exports, {
+    openRename: () => openRename
+  });
+  async function openRename(files2, opt = {}) {
+    if (!files2.length) return;
+    const projects = (state.collects || []).filter((c) => c.targets && c.targets.length);
+    const body = h(`<div class="rn">
+    <div class="rn-opts">
+      <div><label class="lbl">학교명 찾을 명단</label><select class="inp" data-src>
+        <option value="">명단 없이 파일 이름에서 찾기</option>
+        ${projects.map((c) => '<option value="' + esc(c.id) + '">' + esc(c.title) + " (" + c.targets.length + "곳)</option>").join("")}
+      </select></div>
+      <div><label class="lbl">문서명</label><input class="inp" data-doc placeholder="예: 2026 꿈나무 운영비 정산보고서"></div>
+      <div><label class="lbl">형식</label><select class="inp" data-fmt>
+        <option value="n_s_d">01_학교명_문서명</option><option value="s_d">학교명_문서명</option><option value="d_s">문서명_학교명</option><option value="n_s">01_학교명</option></select></div>
+      <div><label class="lbl">순서</label><select class="inp" data-sort><option value="ko">학교명 가나다순</option><option value="keep">지금 순서 그대로</option></select></div>
+    </div>
+    <p class="small muted" data-sum></p>
+    <div class="rn-list" data-list></div>
+  </div>`);
+    if (opt.targetsFrom) $("[data-src]", body).value = opt.targetsFrom;
+    $("[data-doc]", body).value = opt.docName || "";
+    let rows = [];
+    const build = () => {
+      const src2 = $("[data-src]", body).value;
+      const proj = projects.find((c) => c.id === src2);
+      const targets = proj ? proj.targets.map((t2) => t2.name) : opt.targets || [];
+      rows = files2.map((f) => {
+        let org = "", warn = "";
+        if (targets.length) {
+          const m = matchTarget(f.name, targets);
+          if (m) {
+            org = m.target;
+            if (m.ambiguous) warn = "여러 곳과 비슷: " + m.ambiguous.join(", ");
+          } else {
+            org = extractOrg(f.name);
+            warn = org ? "명단에 없는 이름" : "학교명을 못 찾음";
+          }
+        } else {
+          org = extractOrg(f.name);
+          if (!org) warn = "학교명을 못 찾음";
+        }
+        return { f, org, warn, name: "" };
+      });
+      if ($("[data-sort]", body).value === "ko") rows.sort((a, b) => !a.org - !b.org || coll.compare(a.org || a.f.name, b.org || b.f.name));
+      name();
+    };
+    const name = () => {
+      const doc = clean($("[data-doc]", body).value);
+      const fmt2 = $("[data-fmt]", body).value;
+      const w = String(rows.length).length < 2 ? 2 : String(rows.length).length;
+      const used = /* @__PURE__ */ new Map();
+      rows.forEach((r, i) => {
+        const n = String(i + 1).padStart(w, "0");
+        const org = clean(r.org) || "확인필요";
+        let base2 = fmt2 === "n_s_d" ? [n, org, doc] : fmt2 === "s_d" ? [org, doc] : fmt2 === "d_s" ? [doc, org] : [n, org];
+        base2 = base2.filter(Boolean).join("_");
+        const ext = extOf(r.f.name);
+        let nm = base2 + (ext ? "." + ext : ""), k = 2;
+        while (used.has(nm)) nm = base2 + "(" + k++ + ")" + (ext ? "." + ext : "");
+        used.set(nm, true);
+        r.name = nm;
+      });
+      draw();
+    };
+    const draw = () => {
+      const list2 = $("[data-list]", body);
+      list2.innerHTML = "";
+      const bad = rows.filter((r) => r.warn).length;
+      $("[data-sum]", body).innerHTML = "파일 " + rows.length + "개" + (bad ? ' · <b class="red">확인 필요 ' + bad + "개</b> (학교명 칸을 직접 고칠 수 있어요)" : " · 모두 학교명을 찾았습니다");
+      rows.forEach((r, i) => {
+        const row2 = h('<div class="rn-row' + (r.warn ? " warn" : "") + '"><span class="rn-old"></span><span class="rn-arrow">→</span><input class="inp sm rn-org" placeholder="학교명"><span class="rn-new"></span><span class="rn-warn small"></span></div>');
+        $(".rn-old", row2).textContent = r.f.name;
+        $(".rn-org", row2).value = r.org;
+        $(".rn-new", row2).textContent = r.name;
+        $(".rn-warn", row2).textContent = r.warn;
+        $(".rn-org", row2).onchange = (e) => {
+          r.org = e.target.value.trim();
+          r.warn = r.org ? "" : "학교명을 못 찾음";
+          if ($("[data-sort]", body).value === "ko") rows.sort((a, b) => !a.org - !b.org || coll.compare(a.org || a.f.name, b.org || b.f.name));
+          name();
+        };
+        list2.appendChild(row2);
+        void i;
+      });
+    };
+    $$("select", body).forEach((s) => s.onchange = build);
+    $("[data-doc]", body).oninput = name;
+    build();
+    const renamed = () => rows.map((r) => new File([r.f], r.name, { type: r.f.type }));
+    const res = await openModal({
+      title: "🗂 파일 이름 일괄 정리",
+      body,
+      wide: true,
+      buttons: [{ label: "닫기", value: null }].concat(opt.onMerge ? [{ label: "이 순서로 합치기", value: "merge" }] : []).concat([{ label: "⬇ zip으로 받기", kind: "primary", value: "zip" }])
+    });
+    if (res === "zip") {
+      const zip = new window.JSZip();
+      for (const f of renamed()) zip.file(f.name, f);
+      toast("묶는 중…");
+      download(await zip.generateAsync({ type: "blob" }), (clean($("[data-doc]", body).value) || "이름정리") + "_" + rows.length + "개.zip");
+    }
+    if (res === "merge" && opt.onMerge) opt.onMerge(renamed());
+  }
+  var coll, clean;
+  var init_renamer = __esm({
+    "js/renamer.js"() {
+      init_util();
+      init_names();
+      init_store();
+      coll = new Intl.Collator("ko", { numeric: true });
+      clean = (s) => String(s || "").replace(/[\\/:*?"<>|]+/g, "_").replace(/\s+/g, " ").trim();
     }
   });
 
@@ -1070,6 +1260,7 @@
     if (files2.length >= 2 && all(["hwp", "hwpx"]) && any(["hwp"])) out.push({ key: "mergeHwp", icon: "🧩", label: "한글 파일 하나로 합치기", desc: "한글 도우미가 쪽 나눔으로 이어 붙입니다", need: true });
     if (files2.length >= 2 && all(["hwp", "hwpx", "pdf", "img"]) && any(["hwp", "hwpx"]) && any(["pdf", "img"])) out.push({ key: "mergeMixed", icon: "📚", label: "모두 PDF로 바꿔 하나로 합치기", desc: "한글은 PDF로 바꾼 뒤 PDF·이미지와 합칩니다 (한글 도우미 필요)", need: true });
     if (any(["hwp"])) out.push({ key: "toHwpx", icon: "🔁", label: "HWP → HWPX 변환", desc: "한글 도우미 필요", need: true });
+    out.push({ key: "rename", icon: "🗂", label: "파일 이름 일괄 정리", desc: "학교명을 찾아 01_학교명_문서명 으로 바꾸고 가나다순 zip" });
     if (any(["img"])) out.push({ key: "imgShrink", icon: "🖼", label: "이미지 용량 줄이기", desc: "긴 변 " + state.settings.compressMaxSide + "px · JPG 로 저장" });
     if (any(["hwp", "hwpx", "pdf", "img", "etc"])) out.push({ key: "toGongmun", icon: "📄", label: "공문 작성 참고 자료로 보내기", desc: "[공문 작성] 화면의 참고 자료에 넣습니다" });
     if (all(["img"])) out.push({ key: "toMemo", icon: "📝", label: "메모로 저장", desc: "사진 메모로 등록합니다" });
@@ -1117,18 +1308,18 @@
     const info = await ping();
     const body = h('<div class="fa"></div>');
     body.appendChild(h('<p class="muted small">파일 ' + files2.length + "개 · 합칠 때는 아래 순서대로 이어 붙입니다.</p>"));
-    const list = fileListEl(files2, files2.length > 1);
-    body.appendChild(list);
+    const list2 = fileListEl(files2, files2.length > 1);
+    body.appendChild(list2);
     if (files2.length > 1) {
       const sortRow = h('<div class="row gap"><button class="btn sm">이름순 정렬</button><button class="btn sm">이름 역순</button></div>');
-      const coll = new Intl.Collator("ko", { numeric: true });
+      const coll2 = new Intl.Collator("ko", { numeric: true });
       sortRow.children[0].onclick = () => {
-        files2.sort((a, b) => coll.compare(a.name, b.name));
-        list.redraw();
+        files2.sort((a, b) => coll2.compare(a.name, b.name));
+        list2.redraw();
       };
       sortRow.children[1].onclick = () => {
-        files2.sort((a, b) => coll.compare(b.name, a.name));
-        list.redraw();
+        files2.sort((a, b) => coll2.compare(b.name, a.name));
+        list2.redraw();
       };
       body.appendChild(sortRow);
     }
@@ -1174,20 +1365,20 @@
   function showHelperHelp() {
     openModal({ title: "한글 도우미 켜는 방법", body: '<p class="pre">' + esc(HELPER_HELP) + '</p><p class="small muted">도우미 파일: 저장소의 <code>helper/</code> 폴더</p>' });
   }
-  async function outputs(list) {
-    if (list.length <= 3) {
-      list.forEach((o, i) => setTimeout(() => download(o.blob, o.name), i * 400));
+  async function outputs(list2) {
+    if (list2.length <= 3) {
+      list2.forEach((o, i) => setTimeout(() => download(o.blob, o.name), i * 400));
       return;
     }
     const zip = new window.JSZip();
     const used = /* @__PURE__ */ new Set();
-    for (const o of list) {
+    for (const o of list2) {
       let n = o.name, k = 2;
       while (used.has(n)) n = baseName(o.name) + "(" + k++ + ")." + extOf(o.name);
       used.add(n);
       zip.file(n, o.blob);
     }
-    download(await zip.generateAsync({ type: "blob" }), "변환결과_" + list.length + "개.zip");
+    download(await zip.generateAsync({ type: "blob" }), "변환결과_" + list2.length + "개.zip");
   }
   async function imageToJpegBytes(file) {
     const r = await shrinkImage(file, 2400, 0.9, false);
@@ -1367,6 +1558,11 @@
       await outputs(outs);
       return;
     }
+    if (key === "rename") {
+      const { openRename: openRename2 } = await Promise.resolve().then(() => (init_renamer(), renamer_exports));
+      await openRename2(files2, { onMerge: (fs) => openFileActions(fs) });
+      return;
+    }
     if (key === "toGongmun" && hooks.toGongmun) {
       await hooks.toGongmun(files2);
       return;
@@ -1414,10 +1610,10 @@
       $("[data-ms]", el).textContent = ms.value;
       Promise.resolve().then(() => (init_store(), store_exports)).then((s) => s.save("settings"));
     };
-    const q = $("[data-q]", el);
-    q.value = String(state.settings.compressQuality);
-    q.onchange = () => {
-      state.settings.compressQuality = +q.value;
+    const q2 = $("[data-q]", el);
+    q2.value = String(state.settings.compressQuality);
+    q2.onchange = () => {
+      state.settings.compressQuality = +q2.value;
       Promise.resolve().then(() => (init_store(), store_exports)).then((s) => s.save("settings"));
     };
     const tg = $("[data-target]", el);
@@ -2326,6 +2522,130 @@
     return { kind, title: title || clip(t2, 40), body: t2, date, time, place, prio: guessPrio(t2) };
   }
 
+  // js/holidays.js
+  init_store();
+  init_util();
+  var BASE = {
+    // 2025
+    "2025-01-01": "신정",
+    "2025-01-27": "임시공휴일",
+    "2025-01-28": "설날 연휴",
+    "2025-01-29": "설날",
+    "2025-01-30": "설날 연휴",
+    "2025-03-01": "삼일절",
+    "2025-03-03": "대체공휴일",
+    "2025-05-05": "어린이날·부처님오신날",
+    "2025-05-06": "대체공휴일",
+    "2025-06-03": "대통령선거일",
+    "2025-06-06": "현충일",
+    "2025-08-15": "광복절",
+    "2025-10-03": "개천절",
+    "2025-10-05": "추석 연휴",
+    "2025-10-06": "추석",
+    "2025-10-07": "추석 연휴",
+    "2025-10-08": "대체공휴일",
+    "2025-10-09": "한글날",
+    "2025-12-25": "성탄절",
+    // 2026
+    "2026-01-01": "신정",
+    "2026-02-16": "설날 연휴",
+    "2026-02-17": "설날",
+    "2026-02-18": "설날 연휴",
+    "2026-03-01": "삼일절",
+    "2026-03-02": "대체공휴일",
+    "2026-05-05": "어린이날",
+    "2026-05-24": "부처님오신날",
+    "2026-05-25": "대체공휴일",
+    "2026-06-03": "전국동시지방선거",
+    "2026-06-06": "현충일",
+    "2026-08-15": "광복절",
+    "2026-08-17": "대체공휴일",
+    "2026-09-24": "추석 연휴",
+    "2026-09-25": "추석",
+    "2026-09-26": "추석 연휴",
+    "2026-10-03": "개천절",
+    "2026-10-05": "대체공휴일",
+    "2026-10-09": "한글날",
+    "2026-12-25": "성탄절",
+    // 2027
+    "2027-01-01": "신정",
+    "2027-02-05": "설날 연휴",
+    "2027-02-06": "설날",
+    "2027-02-07": "설날 연휴",
+    "2027-02-08": "대체공휴일",
+    "2027-03-01": "삼일절",
+    "2027-05-05": "어린이날",
+    "2027-05-13": "부처님오신날",
+    "2027-06-06": "현충일",
+    "2027-08-15": "광복절",
+    "2027-08-16": "대체공휴일",
+    "2027-09-14": "추석 연휴",
+    "2027-09-15": "추석",
+    "2027-09-16": "추석 연휴",
+    "2027-10-03": "개천절",
+    "2027-10-04": "대체공휴일",
+    "2027-10-09": "한글날",
+    "2027-10-11": "대체공휴일",
+    "2027-12-25": "성탄절",
+    "2027-12-27": "대체공휴일",
+    // 2028
+    "2028-01-01": "신정",
+    "2028-01-25": "설날 연휴",
+    "2028-01-26": "설날",
+    "2028-01-27": "설날 연휴",
+    "2028-03-01": "삼일절",
+    "2028-04-12": "국회의원선거",
+    "2028-05-02": "부처님오신날",
+    "2028-05-05": "어린이날",
+    "2028-06-06": "현충일",
+    "2028-08-15": "광복절",
+    "2028-10-02": "추석 연휴",
+    "2028-10-03": "추석·개천절",
+    "2028-10-04": "추석 연휴",
+    "2028-10-05": "대체공휴일",
+    "2028-10-09": "한글날",
+    "2028-12-25": "성탄절"
+  };
+  function holidayName(ds) {
+    const extra = state.settings.extraHolidays || {};
+    return extra[ds] || BASE[ds] || "";
+  }
+  function isOff(d) {
+    const dt = typeof d === "string" ? parseDate(d) : d;
+    if (!dt) return false;
+    const w = dt.getDay();
+    return w === 0 || w === 6 || !!holidayName(ymd(dt));
+  }
+  function addWorkdays(d, n) {
+    let x = typeof d === "string" ? parseDate(d) : new Date(d);
+    const step = n < 0 ? -1 : 1;
+    let left = Math.abs(n);
+    while (left > 0) {
+      x = addDays(x, step);
+      if (!isOff(x)) left--;
+    }
+    return x;
+  }
+  function toWorkday(d, dir = -1) {
+    let x = typeof d === "string" ? parseDate(d) : new Date(d);
+    let guard = 0;
+    while (isOff(x) && guard++ < 20) x = addDays(x, dir);
+    return x;
+  }
+  function workdaysBetween(a, b) {
+    let x = parseDate(a), y = parseDate(b);
+    if (!x || !y) return 0;
+    let sign = 1;
+    if (y < x) {
+      [x, y] = [y, x];
+      sign = -1;
+    }
+    let n = 0;
+    for (let d = addDays(x, 1); d <= y; d = addDays(d, 1)) if (!isOff(d)) n++;
+    return n * sign;
+  }
+  var HOLIDAY_YEARS = "2025~2028";
+
   // js/views/desk.js
   var nav2 = () => {
   };
@@ -2344,7 +2664,8 @@
     const today = /* @__PURE__ */ new Date();
     today.setHours(0, 0, 0, 0);
     const from = base2 < today ? today : base2;
-    const nd = toDate ? parseDate(toDate) : addDays(from, days);
+    let nd = toDate ? parseDate(toDate) : addDays(from, days);
+    if (!toDate && days === 1) nd = toWorkday(nd, 1);
     if (!nd) return;
     lastSnooze = { it, date: it.date, end: it.end_date };
     const shift = Math.round((nd - base2) / 864e5);
@@ -2561,18 +2882,18 @@
     <details class="small"><summary>붙여넣은 글 보기</summary><pre class="pre scroll small">${esc(text2)}</pre></details>
     ${useAI ? "" : '<p class="muted small">💡 [설정 → AI]에 Gemini API 키를 넣으면 붙여 넣자마자 AI가 여러 건으로 나눠 정리해 줍니다.</p>'}
   </div>`);
-    const list = $("[data-list]", body);
+    const list2 = $("[data-list]", body);
     const fill = (rows2) => {
-      list.innerHTML = "";
-      rows2.forEach((r) => list.appendChild(rowEl(r)));
+      list2.innerHTML = "";
+      rows2.forEach((r) => list2.appendChild(rowEl(r)));
       touched = false;
     };
     fill([local]);
-    list.addEventListener("input", () => {
+    list2.addEventListener("input", () => {
       touched = true;
     });
     $("[data-add]", body).onclick = () => {
-      list.appendChild(rowEl({ kind: "업무", title: "" }));
+      list2.appendChild(rowEl({ kind: "업무", title: "" }));
       touched = true;
     };
     const result = openModal({
@@ -2768,9 +3089,9 @@
       f.show = b.dataset.s;
       renderList(el, kind);
     });
-    const q = $("[data-q]", page);
-    q.oninput = () => {
-      f.q = q.value;
+    const q2 = $("[data-q]", page);
+    q2.oninput = () => {
+      f.q = q2.value;
       draw();
     };
     $("[data-clean]", page).onclick = async () => {
@@ -2784,11 +3105,11 @@
     const draw = () => {
       const box = $("[data-list]", page);
       box.innerHTML = "";
-      let list = arr.filter((x) => !x.hidden && (f.show === "all" || (f.show === "done" ? x.done : !x.done)));
-      if (f.q.trim()) list = list.filter((x) => (x.title + " " + x.body + " " + x.place).includes(f.q.trim()));
-      list.sort((a, b) => a.done - b.done || ((a.date || "9999") + (a.time || "99")).localeCompare((b.date || "9999") + (b.time || "99")) || (PR[a.prio] ?? 2) - (PR[b.prio] ?? 2));
-      if (!list.length) box.innerHTML = '<p class="muted empty">항목이 없습니다.</p>';
-      list.forEach((x) => box.appendChild(itemCard(x, kind)));
+      let list2 = arr.filter((x) => !x.hidden && (f.show === "all" || (f.show === "done" ? x.done : !x.done)));
+      if (f.q.trim()) list2 = list2.filter((x) => (x.title + " " + x.body + " " + x.place).includes(f.q.trim()));
+      list2.sort((a, b) => a.done - b.done || ((a.date || "9999") + (a.time || "99")).localeCompare((b.date || "9999") + (b.time || "99")) || (PR[a.prio] ?? 2) - (PR[b.prio] ?? 2));
+      if (!list2.length) box.innerHTML = '<p class="muted empty">항목이 없습니다.</p>';
+      list2.forEach((x) => box.appendChild(itemCard(x, kind)));
     };
     draw();
   }
@@ -2834,7 +3155,8 @@
       const d = addDays(start2, i), ds = ymd(d);
       if (i >= 35 && d.getMonth() !== m) break;
       const items = (byDay[ds] || []).sort((a, b) => (a[1].time || "99").localeCompare(b[1].time || "99"));
-      const cell2 = h('<div class="cal-d' + (d.getMonth() !== m ? " out" : "") + (ds === t2 ? " today" : "") + (ds === calSel ? " sel" : "") + (d.getDay() === 0 ? " sun" : d.getDay() === 6 ? " sat" : "") + '"><span class="n">' + d.getDate() + "</span></div>");
+      const hn = holidayName(ds);
+      const cell2 = h('<div class="cal-d' + (d.getMonth() !== m ? " out" : "") + (ds === t2 ? " today" : "") + (ds === calSel ? " sel" : "") + (d.getDay() === 0 || hn ? " sun" : d.getDay() === 6 ? " sat" : "") + '"><span class="n">' + d.getDate() + "</span>" + (hn ? '<span class="hol-n">' + esc(hn) + "</span>" : "") + "</div>");
       items.slice(0, 4).forEach(([k, x]) => cell2.appendChild(h('<div class="ev k-' + k + (x.done ? " done" : "") + '">' + esc((x.time ? x.time + " " : "") + x.title) + "</div>")));
       if (items.length > 4) cell2.appendChild(h('<div class="ev more">+' + (items.length - 4) + "</div>"));
       cell2.onclick = () => {
@@ -2950,10 +3272,10 @@
     const draw = () => {
       const box = $("[data-list]", page);
       box.innerHTML = "";
-      const q = $("[data-q]", page).value.trim();
-      const list = state.memos.filter((x) => !q || (x.title + x.body).includes(q)).sort((a, b2) => b2.pinned - a.pinned || String(b2.ts).localeCompare(String(a.ts)));
-      if (!list.length) box.innerHTML = '<p class="muted empty">메모가 없습니다.</p>';
-      for (const x of list) {
+      const q2 = $("[data-q]", page).value.trim();
+      const list2 = state.memos.filter((x) => !q2 || (x.title + x.body).includes(q2)).sort((a, b2) => b2.pinned - a.pinned || String(b2.ts).localeCompare(String(a.ts)));
+      if (!list2.length) box.innerHTML = '<p class="muted empty">메모가 없습니다.</p>';
+      for (const x of list2) {
         const c = itemCard(x, "메모");
         const pin = h('<button class="icon-btn" title="고정">' + (x.pinned ? "📌" : "📍") + "</button>");
         pin.onclick = () => {
@@ -2989,10 +3311,10 @@
     const draw = () => {
       const box = $("[data-list]", page);
       box.innerHTML = "";
-      const q = $("[data-q]", page).value.trim();
-      const list = state.snippets.filter((x) => !q || (x.title + x.body).includes(q)).sort((a, b) => b.pinned - a.pinned || (b.used || 0) - (a.used || 0));
-      if (!list.length) box.innerHTML = '<p class="muted empty">문구가 없습니다.</p>';
-      for (const x of list) {
+      const q2 = $("[data-q]", page).value.trim();
+      const list2 = state.snippets.filter((x) => !q2 || (x.title + x.body).includes(q2)).sort((a, b) => b.pinned - a.pinned || (b.used || 0) - (a.used || 0));
+      if (!list2.length) box.innerHTML = '<p class="muted empty">문구가 없습니다.</p>';
+      for (const x of list2) {
         const c = h('<div class="snip"><div class="snip-t"></div><div class="snip-b"></div><div class="row gap"><small class="muted">' + (x.used || 0) + '회</small><span class="grow"></span><button class="icon-btn" data-p>' + (x.pinned ? "📌" : "📍") + '</button><button class="icon-btn" data-e>✎</button><button class="icon-btn" data-d>🗑</button></div></div>');
         $(".snip-t", c).textContent = x.title;
         $(".snip-b", c).textContent = x.body;
@@ -3053,15 +3375,15 @@
     const rows = text2.replace(/\r/g, "").split("\n").filter((l) => l.trim()).map((l) => {
       if (sep === "	") return l.split("	");
       const out = [];
-      let cur = "", q = false;
+      let cur2 = "", q2 = false;
       for (const ch of l) {
-        if (ch === '"') q = !q;
-        else if (ch === "," && !q) {
-          out.push(cur);
-          cur = "";
-        } else cur += ch;
+        if (ch === '"') q2 = !q2;
+        else if (ch === "," && !q2) {
+          out.push(cur2);
+          cur2 = "";
+        } else cur2 += ch;
       }
-      out.push(cur);
+      out.push(cur2);
       return out;
     });
     if (!rows.length) return [];
@@ -3083,11 +3405,11 @@
     <div class="card tablewrap"><table class="tbl"><thead><tr><th>★</th>${CF.slice(0, 7).map(([, l]) => "<th>" + l + "</th>").join("")}<th></th></tr></thead><tbody></tbody></table></div></div>`);
     el.appendChild(page);
     const draw = () => {
-      const q = $("[data-q]", page).value.trim();
+      const q2 = $("[data-q]", page).value.trim();
       const tb = $("tbody", page);
       tb.innerHTML = "";
-      const list = state.contacts.filter((c) => !q || CF.some(([k]) => String(c[k] || "").includes(q))).sort((a, b) => b.fav - a.fav || String(a.name).localeCompare(String(b.name), "ko"));
-      for (const c of list) {
+      const list2 = state.contacts.filter((c) => !q2 || CF.some(([k]) => String(c[k] || "").includes(q2))).sort((a, b) => b.fav - a.fav || String(a.name).localeCompare(String(b.name), "ko"));
+      for (const c of list2) {
         const tr = h('<tr><td><button class="icon-btn">' + (c.fav ? "★" : "☆") + "</button></td>" + CF.slice(0, 7).map(([k]) => '<td class="' + (["mobile", "office", "email"].includes(k) ? "cp" : "") + '" data-k="' + k + '">' + esc(c[k] || "") + "</td>").join("") + '<td><button class="icon-btn" data-e>✎</button><button class="icon-btn" data-d>🗑</button></td></tr>');
         $("button", tr).onclick = () => {
           c.fav = !c.fav;
@@ -3108,7 +3430,7 @@
         };
         tb.appendChild(tr);
       }
-      if (!list.length) tb.innerHTML = '<tr><td colspan="9" class="muted empty">연락처가 없습니다.</td></tr>';
+      if (!list2.length) tb.innerHTML = '<tr><td colspan="9" class="muted empty">연락처가 없습니다.</td></tr>';
     };
     $("[data-q]", page).oninput = draw;
     $("[data-add]", page).onclick = () => editContact(null);
@@ -3977,9 +4299,9 @@ ${MASK_NOTE}`;
       if (ordN.length && ordN.join() !== ordN.map((_, i) => i + 1).join()) issues.push(["확인", "붙임 번호가 [" + ordN.join(", ") + "] 순서입니다."]);
       if (attach.length === 1 && ordN.length) issues.push(["안내", "붙임이 하나뿐이면 번호 없이 '붙임  ○○ 1부.'로 씁니다."]);
     } else if (cover && /붙임과 같이|\[붙임|<붙임|붙임\s*참조/.test(mainText)) issues.push(["확인", "본문에서 붙임을 가리키는데 붙임 줄이 없습니다."]);
-    for (const [re, fmt] of [[/제\s*(\d{1,3})\s*차/g, "제$차"], [/(20\d{2})\s*학년도/g, "$학년도"]]) {
+    for (const [re, fmt2] of [[/제\s*(\d{1,3})\s*차/g, "제$차"], [/(20\d{2})\s*학년도/g, "$학년도"]]) {
       const t1 = new Set([...String(title).matchAll(re)].map((m) => m[1])), b1 = new Set([...mainText.matchAll(re)].map((m) => m[1]));
-      if (t1.size && b1.size && ![...t1].some((x) => b1.has(x))) issues.push(["확인", "제목은 ‘" + [...t1].map((x) => fmt.replace("$", x)).join(", ") + "’인데 본문은 ‘" + [...b1].map((x) => fmt.replace("$", x)).join(", ") + "’입니다."]);
+      if (t1.size && b1.size && ![...t1].some((x) => b1.has(x))) issues.push(["확인", "제목은 ‘" + [...t1].map((x) => fmt2.replace("$", x)).join(", ") + "’인데 본문은 ‘" + [...b1].map((x) => fmt2.replace("$", x)).join(", ") + "’입니다."]);
     }
     if (!issues.length) issues.push(["양호", "자동 점검에서 걸러진 항목이 없습니다. 사실·날짜·금액은 직접 확인하세요."]);
     return issues;
@@ -4285,9 +4607,9 @@ ${MASK_NOTE}`;
     persist();
   }
   function pushUndo() {
-    const cur = gm.doc || "";
-    if (undo[undo.length - 1] !== cur) {
-      undo.push(cur);
+    const cur2 = gm.doc || "";
+    if (undo[undo.length - 1] !== cur2) {
+      undo.push(cur2);
       if (undo.length > 40) undo.shift();
     }
   }
@@ -4310,9 +4632,9 @@ ${MASK_NOTE}`;
     if (k === "cover") {
       html += '<label class="lbl">결재·발송 구분</label><select class="inp" data-s="docType">' + DOC_TYPES.map((t2) => "<option>" + t2 + "</option>").join("") + '</select><label class="lbl">본문 형태</label><select class="inp" data-s="bodyForm">' + BODY_FORMS.map((t2) => "<option>" + t2 + "</option>").join("") + "</select>";
     } else if (k === "plan" || k === "report") {
-      const list = k === "plan" ? PLAN_TYPES : REPORT_TYPES;
-      if (!list.includes(gm.planType)) gm.planType = list[0];
-      html += '<label class="lbl">사업 유형</label><select class="inp" data-s="planType">' + list.map((t2) => "<option>" + t2 + "</option>").join("") + "</select>";
+      const list2 = k === "plan" ? PLAN_TYPES : REPORT_TYPES;
+      if (!list2.includes(gm.planType)) gm.planType = list2[0];
+      html += '<label class="lbl">사업 유형</label><select class="inp" data-s="planType">' + list2.map((t2) => "<option>" + t2 + "</option>").join("") + "</select>";
     } else if (k === "refine") {
       html += '<p class="muted small">오른쪽 용지에 기존 문서를 붙여 넣고 아래 [수정 요청]에 원하는 것을 적으세요. 요청이 없으면 맞춤법·공문체·서식만 다듬습니다.</p>';
     }
@@ -4598,10 +4920,10 @@ ${MASK_NOTE}`;
     toast("문서에 넣었습니다.");
   }
   function showCheck(p, extra = []) {
-    const list = extra.concat(checkDoc(getDoc(p), { kind: gm.kind, docType: gm.docType, title: gm.title, basis: gm.basis }));
+    const list2 = extra.concat(checkDoc(getDoc(p), { kind: gm.kind, docType: gm.docType, title: gm.title, basis: gm.basis }));
     const box = $("[data-out]", p);
     box.hidden = false;
-    box.innerHTML = '<h3>자동 점검</h3><ul class="checks">' + list.map(([g, m]) => '<li class="g-' + esc(g) + '"><b>' + esc(g) + "</b> " + esc(m) + "</li>").join("") + "</ul>";
+    box.innerHTML = '<h3>자동 점검</h3><ul class="checks">' + list2.map(([g, m]) => '<li class="g-' + esc(g) + '"><b>' + esc(g) + "</b> " + esc(m) + "</li>").join("") + "</ul>";
   }
   function openHistory(p) {
     const body = h('<div class="hist"></div>');
@@ -4864,10 +5186,10 @@ ${MASK_NOTE}`;
     return M;
   }
   function qrSvg(text2, px = 220) {
-    const M = qrMatrix(text2), n = M.length, q = 4, s = n + q * 2;
+    const M = qrMatrix(text2), n = M.length, q2 = 4, s = n + q2 * 2;
     let d = "";
     M.forEach((row2, y) => row2.forEach((b, x) => {
-      if (b) d += "M" + (x + q) + " " + (y + q) + "h1v1h-1z";
+      if (b) d += "M" + (x + q2) + " " + (y + q2) + "h1v1h-1z";
     }));
     return '<svg xmlns="http://www.w3.org/2000/svg" width="' + px + '" height="' + px + '" viewBox="0 0 ' + s + " " + s + '" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#fff"/><path d="' + d + '" fill="#000"/></svg>';
   }
@@ -5309,15 +5631,15 @@ function out(o) {
     $("[data-imp]", page).onclick = () => imp("replace");
     $$("[data-desk]", page).forEach((b) => b.onclick = () => imp(b.dataset.desk));
     $("[data-auto]", page).onclick = async () => {
-      const list = await listBackups();
-      if (!list.length) return toast("자동 백업이 아직 없습니다.");
-      const bd = h("<div>" + list.map((b, i) => '<div class="hrow"><div><b>' + esc(b.at) + "</b><small>마감 " + b.data.deadlines.length + " · 일정 " + b.data.schedules.length + " · 업무 " + b.data.tasks.length + " · 메모 " + b.data.memos.length + '</small></div><button class="btn sm" data-i="' + i + '">되살리기</button></div>').join("") + "</div>");
+      const list2 = await listBackups();
+      if (!list2.length) return toast("자동 백업이 아직 없습니다.");
+      const bd = h("<div>" + list2.map((b, i) => '<div class="hrow"><div><b>' + esc(b.at) + "</b><small>마감 " + b.data.deadlines.length + " · 일정 " + b.data.schedules.length + " · 업무 " + b.data.tasks.length + " · 메모 " + b.data.memos.length + '</small></div><button class="btn sm" data-i="' + i + '">되살리기</button></div>').join("") + "</div>");
       openModal({
         title: "자동 백업",
         body: bd,
         onOpen: (b, close) => $$("[data-i]", b).forEach((x) => x.onclick = async () => {
           if (!await confirmBox("이 시점으로 되돌릴까요?", "되돌리기", true)) return;
-          applyData(list[+x.dataset.i].data);
+          applyData(list2[+x.dataset.i].data);
           save("restore");
           close(null);
           toast("되살렸습니다.");
@@ -5484,10 +5806,10 @@ function out(o) {
     return cv;
   }
   function svgText(text2, caption, color) {
-    const M = qrMatrix(text2), q = 4, s = M.length + q * 2, capH = caption ? Math.round(s * 0.13) : 0;
+    const M = qrMatrix(text2), q2 = 4, s = M.length + q2 * 2, capH = caption ? Math.round(s * 0.13) : 0;
     let d = "";
     M.forEach((row2, y) => row2.forEach((b, x) => {
-      if (b) d += "M" + (x + q) + " " + (y + q) + "h1v1h-1z";
+      if (b) d += "M" + (x + q2) + " " + (y + q2) + "h1v1h-1z";
     }));
     return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + s + " " + (s + capH) + '" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#fff"/><path d="' + d + '" fill="' + color + '"/>' + (caption ? '<text x="' + s / 2 + '" y="' + (s + capH * 0.5) + '" font-family="Malgun Gothic, sans-serif" font-weight="700" font-size="' + capH * 0.5 + '" text-anchor="middle" dominant-baseline="middle">' + esc(caption) + "</text>" : "") + "</svg>";
   }
@@ -5604,6 +5926,471 @@ function out(o) {
     void $$;
   }
 
+  // js/views/collect.js
+  init_util();
+  init_store();
+  init_names();
+  init_renamer();
+  var cur = null;
+  var filter = "all";
+  var q = "";
+  var dropped = /* @__PURE__ */ new Map();
+  function list() {
+    if (!state.collects) state.collects = [];
+    return state.collects;
+  }
+  var stat = (c) => {
+    const n = c.targets.length, s = c.targets.filter((t2) => c.subs[t2.name]).length;
+    return { n, s, left: n - s, pct: n ? Math.round(s / n * 100) : 0 };
+  };
+  async function editProject(c) {
+    const body = h(`<div class="form">
+    <label class="lbl">취합 이름</label><input class="inp" data-t placeholder="예: 2026 꿈나무 운영비 정산보고서">
+    <div class="two"><div><label class="lbl">제출 기한</label><input type="date" class="inp" data-d></div><div><label class="lbl">메모</label><input class="inp" data-m placeholder="예: 업무관리 접수, 교데통 등"></div></div>
+    <label class="lbl">대상 명단 <small class="muted">엑셀에서 학교명(·전화) 칸을 복사해 붙여 넣으세요. 한 줄에 한 곳.</small></label>
+    <textarea class="inp" rows="10" data-l placeholder="개성고등학교	051-000-0000&#10;경남고등학교	051-000-0000&#10;…"></textarea>
+    ${c ? "" : '<label class="small"><input type="checkbox" data-dl checked> 마감에도 등록</label>'}
+  </div>`);
+    if (c) {
+      $("[data-t]", body).value = c.title;
+      $("[data-d]", body).value = c.due || "";
+      $("[data-m]", body).value = c.memo || "";
+      $("[data-l]", body).value = c.targets.map((t2) => [t2.name, t2.phone, t2.note].filter(Boolean).join("	")).join("\n");
+    }
+    const r = await openModal({
+      title: c ? "취합 고치기" : "새 취합 만들기",
+      body,
+      wide: true,
+      buttons: [{ label: "취소", value: null }, {
+        label: c ? "저장" : "만들기",
+        kind: "primary",
+        onClick: (b) => {
+          const title = $("[data-t]", b).value.trim();
+          const targets = parseTargets($("[data-l]", b).value);
+          if (!title) {
+            toast("취합 이름을 넣어 주세요.");
+            return false;
+          }
+          if (!targets.length) {
+            toast("대상 명단을 붙여 넣어 주세요.");
+            return false;
+          }
+          return { title, targets, due: $("[data-d]", b).value, memo: $("[data-m]", b).value.trim(), dl: $("[data-dl]", b) ? $("[data-dl]", b).checked : false };
+        }
+      }]
+    });
+    if (!r) return;
+    if (c) {
+      const keep = new Set(r.targets.map((t2) => t2.name));
+      for (const k of Object.keys(c.subs)) if (!keep.has(k)) delete c.subs[k];
+      Object.assign(c, { title: r.title, targets: r.targets, due: r.due, memo: r.memo });
+    } else {
+      const nc = { id: newId("cl"), title: r.title, due: r.due, memo: r.memo, targets: r.targets, subs: {}, done: false, ts: nowStamp() };
+      list().unshift(nc);
+      cur = nc.id;
+      if (r.dl && r.due) addItem("마감", { title: r.title + " 취합", date: r.due, time: "18:00", link_id: nc.id });
+    }
+    save("collect");
+    toast("대상 " + r.targets.length + "곳");
+  }
+  function markFromFiles(c, files2) {
+    const names = c.targets.map((t2) => t2.name);
+    const un = [], amb = [];
+    let hit = 0;
+    for (const f of files2) {
+      const m = matchTarget(f.name, names);
+      if (!m) {
+        un.push(f);
+        continue;
+      }
+      if (m.ambiguous) amb.push(f.name + " → " + m.ambiguous.join("/"));
+      const s = c.subs[m.target] || (c.subs[m.target] = { at: todayStr(), how: "file", files: [] });
+      if (!s.files.includes(f.name)) s.files.push(f.name);
+      hit++;
+    }
+    const prev = dropped.get(c.id) || [];
+    dropped.set(c.id, prev.concat(files2.filter((f) => !prev.some((p) => p.name === f.name && p.size === f.size))));
+    save("collect");
+    return { hit, un, amb };
+  }
+  function markFromText(c, text2) {
+    const names = c.targets.map((t2) => t2.name);
+    let n = 0;
+    for (const line of String(text2).split("\n")) {
+      if (!line.trim()) continue;
+      const m = matchTarget(line, names);
+      if (m && !c.subs[m.target]) {
+        c.subs[m.target] = { at: todayStr(), how: "text", files: [] };
+        n++;
+      }
+    }
+    for (const t2 of c.targets) {
+      if (c.subs[t2.name]) continue;
+      const nt = normName(text2);
+      if (normName(t2.name).length >= 4 && nt.includes(normName(t2.name))) {
+        c.subs[t2.name] = { at: todayStr(), how: "text", files: [] };
+        n++;
+      }
+    }
+    save("collect");
+    return n;
+  }
+  function renderCollect(el) {
+    el.innerHTML = "";
+    const L = list();
+    if (cur && !L.find((c2) => c2.id === cur)) cur = null;
+    if (!cur && L.length) cur = L[0].id;
+    const c = L.find((x) => x.id === cur);
+    const page = h(`<div class="page collect"><div class="page-head row between wrap gap"><div><h2>📋 제출·취합 현황</h2><p class="muted">대상 명단을 넣고, 받은 파일을 끌어 놓거나 접수 목록을 붙여 넣으면 제출·미제출을 자동으로 표시합니다.</p></div>
+    <button class="btn primary" data-new>＋ 새 취합</button></div>
+    <div class="cl-grid"><div class="cl-side" data-side></div><div class="cl-main" data-main></div></div></div>`);
+    el.appendChild(page);
+    $("[data-new]", page).onclick = () => editProject(null);
+    const side = $("[data-side]", page);
+    if (!L.length) side.innerHTML = '<p class="muted small">아직 취합이 없습니다.</p>';
+    for (const x of L) {
+      const s2 = stat(x);
+      const b = h('<button class="cl-item' + (x.id === cur ? " on" : "") + (x.done ? " done" : "") + '"><b></b><small></small><div class="progress"><i style="width:' + s2.pct + '%"></i></div></button>');
+      $("b", b).textContent = x.title;
+      $("small", b).textContent = s2.s + "/" + s2.n + " 제출" + (x.due ? " · " + dateLabel(x.due) + " " + ddayText(x.due) : "") + (x.done ? " · 마침" : "");
+      b.onclick = () => {
+        cur = x.id;
+        renderCollect(el);
+      };
+      side.appendChild(b);
+    }
+    const main2 = $("[data-main]", page);
+    if (!c) {
+      main2.innerHTML = '<div class="card empty"><p>📋 <b>새 취합</b>을 눌러 대상 명단(학교명·전화)을 붙여 넣으면 시작됩니다.</p><p class="muted small">예: 꿈나무 정산보고서 140교, PAPS 마감 확인, 계획서 제출 등</p></div>';
+      return;
+    }
+    const s = stat(c);
+    main2.appendChild(h(`<div class="card cl-head"><div class="row between wrap gap"><div><h3>${esc(c.title)}</h3><p class="muted small">${c.due ? "기한 " + dateLabel(c.due) + " · " + ddayText(c.due) : "기한 없음"}${c.memo ? " · " + esc(c.memo) : ""}</p></div>
+    <div class="cl-big"><b>${s.s}</b>/${s.n} 제출 · 미제출 <b class="${s.left ? "red" : ""}">${s.left}</b></div></div>
+    <div class="progress big"><i style="width:${s.pct}%"></i></div>
+    <div class="drop small-drop" data-drop>받은 파일을 여기에 끌어 놓거나 눌러서 고르세요 — 파일 이름에서 학교명을 찾아 제출로 표시합니다</div>
+    <div class="row gap wrap">
+      <button class="btn" data-text>📝 접수 목록 붙여넣기</button>
+      <button class="btn" data-nag ${s.left ? "" : "disabled"}>📣 미제출 독촉 문구</button>
+      <button class="btn" data-copyleft ${s.left ? "" : "disabled"}>미제출 명단 복사</button>
+      <button class="btn" data-rename>🗂 받은 파일 이름 정리·합치기</button>
+      <span class="grow"></span>
+      <button class="btn sm" data-csv>CSV</button><button class="btn sm" data-edit>명단 고치기</button>
+      <button class="btn sm" data-done>${c.done ? "다시 진행" : "마침"}</button><button class="btn sm ghost" data-del>삭제</button>
+    </div></div>`));
+    const tableCard = h(`<div class="card"><div class="row gap wrap filt"><div class="seg">${[["all", "전체 " + s.n], ["left", "미제출 " + s.left], ["in", "제출 " + s.s]].map(([k, l]) => '<button data-f="' + k + '" class="' + (filter === k ? "on" : "") + '">' + l + "</button>").join("")}</div>
+    <input class="inp" data-q placeholder="학교명 검색" value="${esc(q)}"></div>
+    <div class="tablewrap"><table class="tbl cl-tbl"><thead><tr><th>#</th><th>학교·기관</th><th>상태</th><th>제출일</th><th>받은 파일</th><th>전화</th><th>비고</th></tr></thead><tbody></tbody></table></div></div>`);
+    main2.appendChild(tableCard);
+    const draw = () => {
+      const tb = $("tbody", tableCard);
+      tb.innerHTML = "";
+      c.targets.forEach((t2, i) => {
+        const sub = c.subs[t2.name];
+        if (filter === "left" && sub) return;
+        if (filter === "in" && !sub) return;
+        if (q && !t2.name.includes(q)) return;
+        const tr = h('<tr class="' + (sub ? "in" : "left") + '"><td>' + (i + 1) + '</td><td></td><td><button class="chip st">' + (sub ? "✅ 제출" : "⏳ 미제출") + "</button></td><td>" + (sub ? esc(dateLabel(sub.at)) : "") + '</td><td class="small"></td><td class="cp"></td><td class="small"></td></tr>');
+        tr.children[1].textContent = t2.name;
+        tr.children[4].textContent = sub ? (sub.files || []).join(", ") || (sub.how === "text" ? "접수 목록" : "직접 표시") : "";
+        tr.children[5].textContent = t2.phone || "";
+        tr.children[6].textContent = t2.note || "";
+        $(".st", tr).onclick = () => {
+          if (c.subs[t2.name]) delete c.subs[t2.name];
+          else c.subs[t2.name] = { at: todayStr(), how: "manual", files: [] };
+          save("collect");
+        };
+        tr.children[5].onclick = async () => {
+          if (t2.phone) {
+            await copyText(t2.phone);
+            toast("복사: " + t2.phone);
+          }
+        };
+        tb.appendChild(tr);
+      });
+      if (!tb.children.length) tb.innerHTML = '<tr><td colspan="7" class="muted empty">해당하는 곳이 없습니다.</td></tr>';
+    };
+    draw();
+    $$("[data-f]", tableCard).forEach((b) => b.onclick = () => {
+      filter = b.dataset.f;
+      renderCollect(el);
+    });
+    $("[data-q]", tableCard).oninput = (e) => {
+      q = e.target.value.trim();
+      draw();
+    };
+    const handleFiles = async (fs) => {
+      if (!fs.length) return;
+      const r = markFromFiles(c, fs);
+      if (r.un.length || r.amb.length) {
+        const bd = h("<div><p>파일 " + fs.length + "개 중 <b>" + r.hit + "개</b>를 학교와 맞췄습니다.</p>" + (r.un.length ? '<p class="small"><b>학교를 못 찾은 파일 ' + r.un.length + "개</b> — 아래에서 직접 골라 주세요.</p><div data-un></div>" : "") + (r.amb.length ? '<p class="small muted">여러 곳과 비슷한 파일: ' + esc(r.amb.join(" / ")) + "</p>" : "") + "</div>");
+        const box = $("[data-un]", bd);
+        if (box) r.un.forEach((f) => {
+          const row2 = h('<div class="frow"><span class="fname"></span><select class="inp sm"><option value="">— 학교 선택 —</option>' + c.targets.map((t2) => "<option>" + esc(t2.name) + "</option>").join("") + "</select></div>");
+          $(".fname", row2).textContent = f.name;
+          $("select", row2).onchange = (e) => {
+            const n = e.target.value;
+            if (!n) return;
+            const sb = c.subs[n] || (c.subs[n] = { at: todayStr(), how: "file", files: [] });
+            sb.files.push(f.name);
+            save("collect");
+          };
+          box.appendChild(row2);
+        });
+        await openModal({ title: "받은 파일 확인", body: bd, wide: true });
+      } else toast(r.hit + "곳 제출로 표시했습니다.");
+      renderCollect(el);
+    };
+    const drop = $("[data-drop]", main2);
+    drop.onclick = async () => handleFiles(await pickFiles());
+    drop.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      drop.classList.add("over");
+    });
+    drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+    drop.addEventListener("drop", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      drop.classList.remove("over");
+      handleFiles(Array.from(e.dataTransfer.files || []));
+    });
+    $("[data-text]", main2).onclick = async () => {
+      const bd = h('<div><p class="small muted">업무관리시스템 접수 목록, 메신저 답장, 엑셀 제출 목록 등을 그대로 붙여 넣으세요. 안에 들어 있는 학교명을 찾아 제출로 표시합니다.</p><textarea class="inp" rows="10" style="width:100%"></textarea></div>');
+      const t2 = await openModal({ title: "접수 목록으로 확인", body: bd, wide: true, buttons: [{ label: "취소", value: null }, { label: "확인", kind: "primary", onClick: (b) => $("textarea", b).value }] });
+      if (!t2) return;
+      const n = markFromText(c, t2);
+      toast(n ? n + "곳을 새로 제출로 표시했습니다." : "새로 찾은 학교가 없습니다.", 3500);
+      renderCollect(el);
+    };
+    const leftList = () => c.targets.filter((t2) => !c.subs[t2.name]);
+    $("[data-copyleft]", main2).onclick = async () => {
+      const t2 = leftList().map((x, i) => i + 1 + ". " + x.name + (x.phone ? "	" + x.phone : "")).join("\n");
+      await copyText(t2);
+      toast("미제출 " + leftList().length + "곳을 복사했습니다.");
+    };
+    $("[data-nag]", main2).onclick = async () => {
+      const due = c.due ? dateLabel(c.due) : "[기한]";
+      const dd = c.due ? ddayText(c.due) : "";
+      const when = !c.due ? "다가왔습니다" : dd === "D-DAY" ? "오늘까지입니다" : dd.startsWith("D-") ? dd.slice(2) + "일 남았습니다" : "지났습니다";
+      const msg = `[${c.title}] 제출 안내
+
+안녕하십니까. ${c.title} 제출 기한(${due})이 ${when}.
+아직 제출이 확인되지 않아 연락드립니다. ${dd.startsWith("D+") ? "빠른 시일 내" : "기한 내"} 제출 부탁드립니다.
+이미 제출하셨다면 양해 부탁드립니다. 감사합니다.`;
+      const bd = h('<div><label class="lbl">보낼 문구 (고칠 수 있어요)</label><textarea class="inp" rows="7" style="width:100%" data-m></textarea><label class="lbl">미제출 ' + leftList().length + '곳</label><textarea class="inp" rows="6" style="width:100%" data-l></textarea></div>');
+      $("[data-m]", bd).value = msg;
+      $("[data-l]", bd).value = leftList().map((x) => x.name + (x.phone ? "  " + x.phone : "")).join("\n");
+      openModal({
+        title: "📣 미제출 독촉",
+        body: bd,
+        wide: true,
+        buttons: [{ label: "명단 복사", onClick: async (b) => {
+          await copyText($("[data-l]", b).value);
+          toast("명단 복사");
+          return false;
+        } }, { label: "문구 복사", kind: "primary", onClick: async (b) => {
+          await copyText($("[data-m]", b).value);
+          toast("문구 복사");
+          return false;
+        } }, { label: "닫기", value: null }]
+      });
+    };
+    $("[data-rename]", main2).onclick = async () => {
+      let fs = dropped.get(c.id) || [];
+      if (!fs.length) {
+        fs = await pickFiles();
+        if (fs.length) markFromFiles(c, fs);
+      }
+      if (!fs.length) return;
+      openRename(fs, { targetsFrom: c.id, docName: c.title, onMerge: (files2) => openFileActions(files2) });
+    };
+    $("[data-csv]", main2).onclick = () => {
+      const rows = [["번호", "학교·기관", "상태", "제출일", "받은 파일", "전화", "비고"]].concat(c.targets.map((t2, i) => {
+        const sb = c.subs[t2.name];
+        return [i + 1, t2.name, sb ? "제출" : "미제출", sb ? sb.at : "", sb ? (sb.files || []).join(" / ") : "", t2.phone || "", t2.note || ""];
+      }));
+      download(new Blob(["\uFEFF" + rows.map((r) => r.map((x) => '"' + String(x).replace(/"/g, '""') + '"').join(",")).join("\r\n")], { type: "text/csv" }), clip(c.title, 40) + "_제출현황_" + todayStr() + ".csv");
+    };
+    $("[data-edit]", main2).onclick = () => editProject(c);
+    $("[data-done]", main2).onclick = () => {
+      c.done = !c.done;
+      save("collect");
+    };
+    $("[data-del]", main2).onclick = async () => {
+      if (await confirmBox("“" + c.title + "” 취합을 지울까요?", "지우기", true)) {
+        list().splice(list().indexOf(c), 1);
+        cur = null;
+        save("collect");
+      }
+    };
+  }
+
+  // js/views/dates.js
+  init_util();
+  init_store();
+  var DEF_STEPS = [["교육지원청 → 본청 제출", 3], ["학교 → 교육지원청 제출", 5], ["학교에 안내 공문 발송", 7]];
+  var fmt = (d) => {
+    const x = typeof d === "string" ? parseDate(d) : d;
+    if (!x) return "";
+    const hn = holidayName(ymd(x));
+    return x.getFullYear() + ". " + (x.getMonth() + 1) + ". " + x.getDate() + ".(" + weekdayKo(x) + ")" + (hn ? " " + hn : "");
+  };
+  function renderDates(el) {
+    el.innerHTML = "";
+    const steps = state.settings.dueSteps || DEF_STEPS;
+    const page = h(`<div class="page dates"><div class="page-head"><h2>📅 기한 계산</h2><p class="muted">주말·공휴일(${HOLIDAY_YEARS}, 대체공휴일·선거일 포함)을 빼고 근무일로 계산합니다.</p></div>
+  <div class="grid2">
+    <div class="card"><h3>⏪ 기한 거꾸로 세기</h3>
+      <p class="small muted">최종 기한에서 단계마다 근무일 며칠 전인지 넣으면, 각 단계 기한을 계산합니다.</p>
+      <label class="lbl">최종 기한 (예: 본청이 교육부에 내는 날)</label><input type="date" class="inp" data-final>
+      <div data-steps class="dsteps"></div>
+      <div class="row gap"><button class="btn sm" data-addstep>＋ 단계 추가</button><button class="btn sm ghost" data-reset>기본값</button><span class="grow"></span><button class="btn sm primary" data-regall>모두 마감 등록</button></div>
+      <div data-out class="dout"></div></div>
+    <div class="card"><h3>➕ 날짜 더하기·빼기</h3>
+      <div class="two"><div><label class="lbl">기준일</label><input type="date" class="inp" data-base></div><div><label class="lbl">며칠</label><input type="number" class="inp" data-n value="7"></div></div>
+      <div class="row gap wrap"><label class="small"><input type="radio" name="dir" value="1" checked> 뒤(이후)</label><label class="small"><input type="radio" name="dir" value="-1"> 앞(이전)</label>
+        <span class="grow"></span><label class="small"><input type="radio" name="unit" value="w" checked> 근무일</label><label class="small"><input type="radio" name="unit" value="c"> 달력일</label></div>
+      <div class="dres" data-res2></div>
+      <h3 style="margin-top:16px">↔ 두 날짜 사이</h3>
+      <div class="two"><div><label class="lbl">시작</label><input type="date" class="inp" data-a></div><div><label class="lbl">끝</label><input type="date" class="inp" data-b></div></div>
+      <div class="dres" data-res3></div></div>
+    <div class="card"><h3>🎌 공휴일</h3><div class="row gap"><select class="inp sm" data-y></select><span class="grow"></span></div><div data-hol class="hol"></div>
+      <h4>임시공휴일 더하기</h4><div class="row gap"><input type="date" class="inp sm" data-hd><input class="inp sm grow" data-hn placeholder="이름(예: 임시공휴일)"><button class="btn sm" data-hadd>추가</button></div></div>
+  </div></div>`);
+    el.appendChild(page);
+    const today = todayStr();
+    $("[data-final]", page).value = state.settings.dueFinal || ymd(addWorkdays(today, 20));
+    $("[data-base]", page).value = today;
+    $("[data-a]", page).value = today;
+    $("[data-b]", page).value = ymd(addDays(/* @__PURE__ */ new Date(), 14));
+    let st = steps.map((x) => x.slice());
+    const drawSteps = () => {
+      const box = $("[data-steps]", page);
+      box.innerHTML = "";
+      st.forEach((s, i) => {
+        const row2 = h('<div class="dstep"><span class="dn">' + (i + 1) + '</span><input class="inp sm" data-l><span class="small">앞 단계보다</span><input type="number" class="inp sm" data-v min="0" style="width:64px"><span class="small">근무일 전</span><button class="icon-btn" data-x>✕</button></div>');
+        $("[data-l]", row2).value = s[0];
+        $("[data-v]", row2).value = s[1];
+        $("[data-l]", row2).oninput = (e) => {
+          s[0] = e.target.value;
+          calc();
+        };
+        $("[data-v]", row2).oninput = (e) => {
+          s[1] = +e.target.value || 0;
+          calc();
+        };
+        $("[data-x]", row2).onclick = () => {
+          st.splice(i, 1);
+          drawSteps();
+        };
+        box.appendChild(row2);
+      });
+      calc();
+    };
+    let results = [];
+    const calc = () => {
+      const fin = $("[data-final]", page).value;
+      const out = $("[data-out]", page);
+      if (!fin) {
+        out.innerHTML = "";
+        return;
+      }
+      state.settings.dueFinal = fin;
+      state.settings.dueSteps = st;
+      results = [["최종 기한", parseDate(fin)]];
+      let d = parseDate(fin);
+      const warn = isOff(d) ? ' <b class="red">(쉬는 날!)</b>' : "";
+      for (const s of st) {
+        d = addWorkdays(d, -(+s[1] || 0));
+        results.push([s[0], d]);
+      }
+      out.innerHTML = '<table class="tbl"><tbody>' + results.map(([l, x], i) => "<tr><td>" + esc(l) + "</td><td><b>" + esc(fmt(x)) + "</b>" + (i === 0 ? warn : "") + '</td><td class="small muted">' + esc(ddayText(ymd(x))) + '</td><td><button class="btn xs" data-r="' + i + '">마감 등록</button></td></tr>').join("") + "</tbody></table>";
+      $$("[data-r]", out).forEach((b) => b.onclick = () => {
+        const [l, x] = results[+b.dataset.r];
+        addItem("마감", { title: l, date: ymd(x), time: "18:00" });
+        toast("마감 등록: " + l + " " + dateLabel(ymd(x)));
+      });
+      save("settings");
+    };
+    $("[data-final]", page).oninput = calc;
+    $("[data-addstep]", page).onclick = () => {
+      st.push(["새 단계", 3]);
+      drawSteps();
+    };
+    $("[data-reset]", page).onclick = () => {
+      st = DEF_STEPS.map((x) => x.slice());
+      drawSteps();
+    };
+    $("[data-regall]", page).onclick = () => {
+      results.forEach(([l, x]) => addItem("마감", { title: l, date: ymd(x), time: "18:00" }));
+      toast(results.length + "개 마감을 등록했습니다.");
+    };
+    drawSteps();
+    const calc2 = () => {
+      const base2 = $("[data-base]", page).value, n = +$("[data-n]", page).value || 0;
+      const dir = +$("[name=dir]:checked", page).value, unit = $("[name=unit]:checked", page).value;
+      if (!base2) return;
+      let d = unit === "w" ? addWorkdays(base2, n * dir) : addDays(parseDate(base2), n * dir);
+      let extra = "";
+      if (unit === "c" && isOff(d)) {
+        const w = toWorkday(d, dir < 0 ? -1 : 1);
+        extra = '<br><span class="small">쉬는 날이라 근무일로 옮기면 <b>' + esc(fmt(w)) + "</b></span>";
+      }
+      $("[data-res2]", page).innerHTML = "<b>" + esc(fmt(d)) + '</b> <span class="muted small">' + esc(ddayText(ymd(d))) + '</span> <button class="btn xs" data-reg>마감 등록</button>' + extra;
+      $("[data-reg]", page).onclick = () => {
+        addItem("마감", { title: "기한", date: ymd(d), time: "18:00" });
+        toast("마감 등록: " + dateLabel(ymd(d)) + " (제목은 마감 화면에서 고치세요)");
+      };
+    };
+    ["[data-base]", "[data-n]"].forEach((s) => $(s, page).oninput = calc2);
+    $$("[name=dir],[name=unit]", page).forEach((r) => r.onchange = calc2);
+    calc2();
+    const calc3 = () => {
+      const a = $("[data-a]", page).value, b = $("[data-b]", page).value;
+      if (!a || !b) return;
+      const cal = Math.round((parseDate(b) - parseDate(a)) / 864e5);
+      $("[data-res3]", page).innerHTML = "근무일 <b>" + workdaysBetween(a, b) + "일</b> · 달력 <b>" + cal + '일</b> <span class="small muted">(시작일 다음 날부터 끝나는 날까지)</span>';
+    };
+    ["[data-a]", "[data-b]"].forEach((s) => $(s, page).oninput = calc3);
+    calc3();
+    const ysel = $("[data-y]", page);
+    const y0 = (/* @__PURE__ */ new Date()).getFullYear();
+    for (let y = 2025; y <= 2028; y++) ysel.appendChild(h("<option" + (y === y0 ? " selected" : "") + ">" + y + "</option>"));
+    const drawHol = () => {
+      const y = +ysel.value;
+      const box = $("[data-hol]", page);
+      const rows = [];
+      for (let d = new Date(y, 0, 1); d.getFullYear() === y; d = addDays(d, 1)) {
+        const n = holidayName(ymd(d));
+        if (n) rows.push([ymd(d), n]);
+      }
+      const extra = state.settings.extraHolidays || {};
+      box.innerHTML = rows.map(([d, n]) => '<div class="hrow2"><span>' + esc(fmt(d).replace(" " + n, "")) + "</span><b>" + esc(n) + "</b>" + (extra[d] ? '<button class="icon-btn" data-hx="' + d + '">✕</button>' : "") + "</div>").join("") || '<p class="muted small">목록이 없습니다.</p>';
+      $$("[data-hx]", box).forEach((b) => b.onclick = () => {
+        delete extra[b.dataset.hx];
+        state.settings.extraHolidays = extra;
+        save("settings");
+        drawHol();
+        calc();
+        calc2();
+      });
+    };
+    ysel.onchange = drawHol;
+    $("[data-hadd]", page).onclick = () => {
+      const d = $("[data-hd]", page).value;
+      if (!d) return toast("날짜를 고르세요.");
+      const ex = state.settings.extraHolidays || {};
+      ex[d] = $("[data-hn]", page).value.trim() || "임시공휴일";
+      state.settings.extraHolidays = ex;
+      save("settings");
+      drawHol();
+      calc();
+      calc2();
+      toast("공휴일을 더했습니다.");
+    };
+    drawHol();
+  }
+
   // js/app.js
   init_config();
 
@@ -5619,7 +6406,8 @@ function out(o) {
     ["🧰", "한글 파일 도구", "한글 파일 용량 줄이기, PDF 변환, 여러 파일 하나로 합치기. 비서에게 파일을 끌어 놓으면 할 일을 골라 줍니다."],
     ["📅", "마감·일정·업무", "공문을 붙여 넣으면 마감·일정·업무로 자동 정리. 달력, 반복 일정, 기한 알림."],
     ["🙋", "화면 비서 바이브·비비", "오늘 일정과 마감을 알려 주고, 파일 변환을 도와주는 비서. 켜고 끌 수 있습니다."],
-    ["🚗", "여비정산", "여비정산 · 출장문서 생성기를 한 화면에서 바로 엽니다."],
+    ["📋", "제출·취합 현황 · 기한 계산", "대상 명단과 받은 파일로 제출·미제출을 자동 표시하고 독촉 문구까지. 공휴일을 뺀 근무일로 기한을 거꾸로 셉니다."],
+    ["🚗", "여비정산 · QR 만들기", "여비정산 · 출장문서 생성기를 한 화면에서 열고, 설문·안내 링크를 QR로 만듭니다."],
     ["🔒", "내 PC에만 저장", "모든 자료는 지금 쓰는 브라우저에만 저장됩니다. 회원가입도 서버도 없습니다."]
   ];
   function showLanding(onStart) {
@@ -5772,6 +6560,17 @@ function out(o) {
       { id: newId("ct"), fav: true, name: "김예시", org: "○○교육청", dept: "체육건강과", rank: "장학사", mobile: "", office: "000-000-0001", email: "example1@example.com", addr: "", memo: "데모 자료" },
       { id: newId("ct"), fav: false, name: "이샘플", org: "○○고등학교", dept: "체육부", rank: "부장교사", mobile: "", office: "000-000-0002", email: "", addr: "", memo: "데모 자료" }
     ];
+    const sch = ["개성고등학교", "경남고등학교", "부산고등학교", "동래고등학교", "해운대고등학교", "부산체육고등학교", "부산중학교", "동래중학교", "해운대중학교", "부산중앙초등학교"];
+    state.collects = [{
+      id: newId("cl"),
+      title: "2026 체육꿈나무 운영비 정산보고서",
+      due: d(5),
+      memo: "업무관리 접수",
+      done: false,
+      ts: nowStamp(),
+      targets: sch.map((n, i) => ({ name: n, phone: "000-000-00" + String(i + 10), note: "" })),
+      subs: Object.fromEntries(sch.slice(0, 6).map((n) => [n, { at: d(-1), how: "file", files: ["정산보고서(" + n.replace("등학교", "") + ").hwpx"] }]))
+    }];
     state.gmDraft = {
       kind: "cover",
       docType: "학교·교육지원청 발송",
@@ -5792,6 +6591,8 @@ function out(o) {
     schedule: { label: "일정", icon: "📅", group: "업무", render: renderSchedule },
     task: { label: "업무", icon: "☑", group: "업무", render: (el) => renderList(el, "업무") },
     memo: { label: "메모", icon: "📝", group: "업무", render: renderMemo },
+    collect: { label: "제출·취합 현황", icon: "📋", group: "업무", render: renderCollect, badge: () => (state.collects || []).filter((c) => !c.done && c.due && c.due <= todayStr() && c.targets.some((t2) => !c.subs[t2.name])).length },
+    dates: { label: "기한 계산", icon: "🗓", group: "업무", render: renderDates, sticky: true },
     gongmun: { label: "공문 작업실", icon: "📄", group: "문서", render: renderGongmun, sticky: true },
     files: { label: "파일 도구", icon: "🧰", group: "문서", render: renderFileTools, sticky: true },
     qr: { label: "QR 만들기", icon: "🔳", group: "문서", render: renderQR, sticky: true },
@@ -5802,7 +6603,7 @@ function out(o) {
   };
   var current = "home";
   var IS_PHONE = window.matchMedia("(max-width: 820px)").matches && /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
-  var PHONE_HIDE = ["gongmun", "files"];
+  var PHONE_HIDE = ["gongmun", "files", "collect", "qr"];
   var TABS = [["home", "🏠", "홈"], ["schedule", "📅", "일정"], ["deadline", "⏰", "마감"], ["task", "☑", "업무"], ["memo", "📝", "메모"]];
   var main = () => $("#main");
   function buildNav() {

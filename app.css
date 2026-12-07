@@ -434,3 +434,43 @@ body.phone .item-side { width: 100%; justify-content: flex-end }
 .qr-h:hover { border-color: var(--accent) }
 @media (max-width: 1000px) { .qr-grid { grid-template-columns: 1fr } }
 .hero-links .tile { width: 132px }
+/* 취합 현황 */
+.cl-grid { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 14px; align-items: start }
+.cl-side { display: flex; flex-direction: column; gap: 6px }
+.cl-item { display: flex; flex-direction: column; align-items: stretch; text-align: left; gap: 3px; border: 1px solid var(--border); background: var(--card); border-radius: 12px; padding: 10px 12px }
+.cl-item.on { border-color: var(--accent); background: var(--soft) }
+.cl-item.done { opacity: .6 }
+.cl-item small { color: var(--sub) }
+.cl-item .progress { width: 100% }
+.cl-main { display: flex; flex-direction: column; gap: 12px; min-width: 0 }
+.cl-head .drop { margin: 10px 0 }
+.cl-big { font-size: 1.05em }
+.cl-big b { font-size: 1.5em }
+.progress.big { width: 100%; height: 10px; margin-top: 8px }
+.red { color: var(--danger) }
+.cl-tbl tr.in td { color: var(--fg) }
+.cl-tbl tr.left td:nth-child(2) { font-weight: 700 }
+.cl-tbl .st { white-space: nowrap }
+.cl-tbl tr.in .st { border-color: var(--ok); color: var(--ok) }
+.cl-tbl tr.left .st { border-color: var(--warn); color: var(--warn) }
+/* 이름 정리 */
+.rn-opts { display: grid; grid-template-columns: 1.3fr 1.3fr 1fr 1fr; gap: 8px }
+.rn-opts .inp { width: 100% }
+.rn-list { max-height: 50vh; overflow: auto; display: flex; flex-direction: column; gap: 4px; margin-top: 8px }
+.rn-row { display: grid; grid-template-columns: minmax(0, 1.2fr) 18px 150px minmax(0, 1.4fr) 120px; gap: 6px; align-items: center; font-size: .86em; padding: 4px 6px; border-radius: 8px }
+.rn-row.warn { background: color-mix(in srgb, var(--warn) 12%, var(--card)) }
+.rn-old, .rn-new { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.rn-new { font-weight: 700 }
+.rn-warn { color: var(--warn) }
+/* 기한 계산 */
+.dsteps { display: flex; flex-direction: column; gap: 6px; margin: 10px 0 }
+.dstep { display: flex; align-items: center; gap: 6px }
+.dstep .inp[data-l] { flex: 1 }
+.dn { width: 22px; height: 22px; border-radius: 50%; background: var(--accent); color: #fff; display: grid; place-items: center; font-size: .78em; font-weight: 800; flex: none }
+.dout { margin-top: 10px }
+.dres { margin: 10px 0; padding: 10px 12px; background: var(--soft); border-radius: 10px }
+.hol { display: flex; flex-direction: column; gap: 2px; margin: 8px 0; max-height: 320px; overflow: auto }
+.hrow2 { display: flex; gap: 10px; align-items: center; font-size: .9em; padding: 3px 0; border-bottom: 1px dashed var(--border) }
+.hrow2 span { width: 150px; color: var(--sub) }
+.hol-n { display: block; font-size: .66em; color: var(--danger); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+@media (max-width: 1000px) { .cl-grid { grid-template-columns: 1fr } .rn-opts { grid-template-columns: 1fr 1fr } .rn-row { grid-template-columns: 1fr; } .rn-arrow { display: none } }
