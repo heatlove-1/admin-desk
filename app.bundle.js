@@ -347,7 +347,7 @@
         sub: "Admin Desk",
         tagline: "교육행정 업무 데스크 · 행정직·관리직용",
         version: "1.0",
-        build: "1207.2131",
+        build: "1207.2208",
         // 묶을 때 날짜·시각이 들어갑니다(새 버전이 적용됐는지 확인용)
         credit: "Made by SmartVibe",
         maker: "SmartVibe",
@@ -1722,6 +1722,7 @@
   init_store();
   var MODEL_CATALOG = [
     ["gemini-3.8-flash", "권장 · 최신 Flash"],
+    ["gemini-4-hydrogen", "Gemini 4 · 빠른 기본형(공문 작성용, 요금 더 높음)"],
     ["gemini-3.6-flash", "안정 · 대체 모델로 쓰기 좋음"],
     ["gemini-3.5-flash-lite", "경량 · 빠르고 저렴"],
     ["gemini-3.1-pro-preview", "고급 · 긴 계획서에 강함(권한 필요)"],
@@ -1757,7 +1758,7 @@
       const m = /gemini-(\d+(?:\.\d+)?)/.exec(n);
       return m ? parseFloat(m[1]) : 0;
     };
-    const tier = (n) => /flash-lite/.test(n) ? 2 : /flash/.test(n) ? 0 : /pro/.test(n) ? 1 : 3;
+    const tier = (n) => /flash-lite/.test(n) ? 2 : /flash/.test(n) ? 0 : /hydrogen/.test(n) ? 0.5 : /pro|carbon|argon/.test(n) ? 1 : 3;
     ms.sort((a, b) => tier(a) - tier(b) || ver(b) - ver(a) || /preview|latest/.test(a) - /preview|latest/.test(b) || a.length - b.length);
     return ms;
   }
@@ -1794,12 +1795,26 @@
     return "오류(" + code + "): " + b.slice(0, 160);
   }
   var sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  var noThink = /* @__PURE__ */ new Set();
+  function thinkingFor(model, quick) {
+    if (noThink.has(model)) return null;
+    const m = String(model);
+    if (/gemini-2\.5-flash/.test(m)) return { thinkingBudget: quick ? 0 : 1024 };
+    if (/gemini-2\.5-pro/.test(m)) return { thinkingBudget: 1024 };
+    if (/gemini-(3|4)/.test(m)) {
+      const canMinimal = /flash-lite/.test(m) || /gemini-3(\.[0-6])?-flash/.test(m);
+      return { thinkingLevel: quick && canMinimal ? "minimal" : "low" };
+    }
+    return null;
+  }
   async function callOnce(model, system, contents, opt, signal) {
     const url = "https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model) + ":generateContent";
     const body = {
       contents,
       generationConfig: { temperature: opt.temperature ?? 0.35, maxOutputTokens: opt.maxTokens || 8192 }
     };
+    const think = thinkingFor(model, opt.quick);
+    if (think) body.generationConfig.thinkingConfig = think;
     if (system) body.systemInstruction = { parts: [{ text: system }] };
     if (opt.json) {
       body.generationConfig.responseMimeType = "application/json";
@@ -1837,7 +1852,13 @@
       clearTimeout(timer2);
       if (signal) signal.removeEventListener("abort", onOuter);
     }
-    if (!res.ok) throw new AIError(explain(res.status, txt), res.status, "http");
+    if (!res.ok) {
+      if (res.status === 400 && think && /thinking/i.test(txt)) {
+        noThink.add(model);
+        return callOnce(model, system, contents, opt, signal);
+      }
+      throw new AIError(explain(res.status, txt), res.status, "http");
+    }
     let data;
     try {
       data = JSON.parse(txt);
@@ -1856,16 +1877,18 @@
   async function generate({ system = "", contents, json = false, schema = null, temperature, maxTokens, signal, onNote, timeoutMs, quick = false }) {
     if (!hasKey()) throw new AIError("Gemini API 키가 없습니다. [설정]에서 키를 넣거나, [요청문 복사]로 다른 AI 사이트를 이용하세요.", 0, "nokey");
     const chain = [];
-    for (const m of [state.settings.model, state.settings.fallbackModel, ...SAFE]) {
+    const lite = quick ? (state.settings.modelList || []).find((n) => /flash-lite/.test(n) && !/preview/.test(n)) || "gemini-3.5-flash-lite" : null;
+    for (const m of [lite, state.settings.model, state.settings.fallbackModel, ...SAFE]) {
+      if (!m) continue;
       const r = resolveModel(m);
       if (r && !chain.includes(r)) chain.push(r);
     }
     let last = null;
-    for (const model of quick ? chain.slice(0, 2) : chain) {
+    for (const model of quick ? chain.slice(0, 3) : chain) {
       for (let attempt = 0; attempt < (quick ? 2 : 3); attempt++) {
         try {
           if (onNote) onNote(model + (attempt ? " · 다시 시도 " + attempt : "") + " 호출 중…");
-          const r = await callOnce(model, system, contents, { json, schema, temperature, maxTokens, timeoutMs }, signal);
+          const r = await callOnce(model, system, contents, { json, schema, temperature, maxTokens, timeoutMs, quick }, signal);
           if (model !== resolveModel(state.settings.model)) {
             if (last && (last.code === 404 || last.code === 403)) {
               state.settings.model = model;
@@ -3363,7 +3386,7 @@
         const re = $("[data-retry]", st);
         if (re) re.onclick = runAI;
       };
-      generate({ system: AI_SYS(), contents: [{ role: "user", parts: [textPart(maskKeep(text2.slice(0, 8e3), table2))] }], json: true, schema: AI_SCHEMA, temperature: 0.1, maxTokens: 2048, signal: ctl.signal, timeoutMs: 3e4, quick: true, onNote: (m) => {
+      generate({ system: AI_SYS(), contents: [{ role: "user", parts: [textPart(maskKeep(text2.slice(0, 8e3), table2))] }], json: true, schema: AI_SCHEMA, temperature: 0.1, maxTokens: 4096, signal: ctl.signal, timeoutMs: 25e3, quick: true, onNote: (m) => {
         note = m;
       } }).then((r) => {
         let items = [];
@@ -6048,7 +6071,7 @@ function out(o) {
       if (!hasKey()) return toast("키를 먼저 넣어 주세요.");
       toast("확인 중…");
       try {
-        const r = await generate({ contents: [{ role: "user", parts: [textPart('"연결됨" 한 단어로만 답하세요.')] }], maxTokens: 20, timeoutMs: 3e4 });
+        const r = await generate({ contents: [{ role: "user", parts: [textPart('"연결됨" 한 단어로만 답하세요.')] }], maxTokens: 512, timeoutMs: 3e4, quick: true });
         toast("✅ " + r.model + " 연결됨", 3500);
         renderSettings(el);
       } catch (e) {
