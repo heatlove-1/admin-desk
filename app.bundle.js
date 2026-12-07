@@ -334,7 +334,7 @@
         sub: "Admin Desk",
         tagline: "교육행정 업무 데스크 · 행정직·관리직용",
         version: "1.0",
-        build: "1207.1721",
+        build: "1207.1728",
         // 묶을 때 날짜·시각이 들어갑니다(새 버전이 적용됐는지 확인용)
         credit: "Made by SmartVibe",
         maker: "SmartVibe",
@@ -1515,6 +1515,31 @@
     }
     return n || SAFE[0];
   }
+  async function listModels() {
+    const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200", { headers: { "x-goog-api-key": state.settings.geminiKey.trim() } });
+    const t2 = await r.text();
+    if (!r.ok) throw new AIError(explain(r.status, t2), r.status, "http");
+    const ms = (JSON.parse(t2).models || []).filter((m) => (m.supportedGenerationMethods || []).includes("generateContent")).map((m) => m.name.replace(/^models\//, "")).filter((n) => /^gemini-/.test(n) && !/(tts|image|embed|live|audio|vision|thinking|exp|robotics|computer|native)/i.test(n));
+    const ver = (n) => {
+      const m = /gemini-(\d+(?:\.\d+)?)/.exec(n);
+      return m ? parseFloat(m[1]) : 0;
+    };
+    const tier = (n) => /flash-lite/.test(n) ? 2 : /flash/.test(n) ? 0 : /pro/.test(n) ? 1 : 3;
+    ms.sort((a, b) => tier(a) - tier(b) || ver(b) - ver(a) || /preview|latest/.test(a) - /preview|latest/.test(b) || a.length - b.length);
+    return ms;
+  }
+  async function autoPickModels() {
+    const ms = await listModels();
+    if (!ms.length) throw new AIError("이 키로 쓸 수 있는 Gemini 모델이 없습니다.");
+    const flash = ms.filter((n) => /flash/.test(n) && !/preview/.test(n));
+    const main2 = flash[0] || ms[0];
+    const fb = flash.find((n) => n !== main2) || ms.find((n) => n !== main2) || "";
+    state.settings.model = main2;
+    state.settings.fallbackModel = fb;
+    state.settings.modelList = ms.slice(0, 30);
+    return { main: main2, fb, list: ms };
+  }
+  var autoTried = false;
   function hasKey() {
     return !!(state.settings.geminiKey || "").trim();
   }
@@ -1547,19 +1572,38 @@
       body.generationConfig.responseMimeType = "application/json";
       if (opt.schema) body.generationConfig.responseSchema = opt.schema;
     }
+    const ctl = new AbortController();
+    let timedOut = false;
+    const timer2 = setTimeout(() => {
+      timedOut = true;
+      ctl.abort();
+    }, opt.timeoutMs || 9e4);
+    const onOuter = () => ctl.abort();
+    if (signal) {
+      if (signal.aborted) ctl.abort();
+      else signal.addEventListener("abort", onOuter);
+    }
     let res;
     try {
       res = await fetch(url, {
         method: "POST",
-        signal,
+        signal: ctl.signal,
         headers: { "Content-Type": "application/json", "x-goog-api-key": state.settings.geminiKey.trim() },
         body: JSON.stringify(body)
       });
     } catch (e) {
+      clearTimeout(timer2);
+      if (timedOut) throw new AIError("응답이 " + Math.round((opt.timeoutMs || 9e4) / 1e3) + "초 넘게 오지 않았습니다(인터넷·기관 방화벽 확인).", 0, "timeout");
       if (e.name === "AbortError") throw new AIError("취소했습니다.", 0, "cancel");
       throw new AIError("인터넷 연결 또는 기관 방화벽 때문에 Google AI에 접속하지 못했습니다.", 0, "net");
     }
-    const txt = await res.text();
+    let txt;
+    try {
+      txt = await res.text();
+    } finally {
+      clearTimeout(timer2);
+      if (signal) signal.removeEventListener("abort", onOuter);
+    }
     if (!res.ok) throw new AIError(explain(res.status, txt), res.status, "http");
     let data;
     try {
@@ -1576,7 +1620,7 @@
     if (!out.trim()) throw new AIError(cand.finishReason === "SAFETY" ? "안전 정책으로 응답이 차단되었습니다." : "빈 응답입니다.", 0, "empty");
     return { text: out, finish: cand.finishReason || "", model };
   }
-  async function generate({ system = "", contents, json = false, schema = null, temperature, maxTokens, signal, onNote }) {
+  async function generate({ system = "", contents, json = false, schema = null, temperature, maxTokens, signal, onNote, timeoutMs, quick = false }) {
     if (!hasKey()) throw new AIError("Gemini API 키가 없습니다. [설정]에서 키를 넣거나, [요청문 복사]로 다른 AI 사이트를 이용하세요.", 0, "nokey");
     const chain = [];
     for (const m of [state.settings.model, state.settings.fallbackModel, ...SAFE]) {
@@ -1584,16 +1628,24 @@
       if (r && !chain.includes(r)) chain.push(r);
     }
     let last = null;
-    for (const model of chain) {
-      for (let attempt = 0; attempt < 3; attempt++) {
+    for (const model of quick ? chain.slice(0, 2) : chain) {
+      for (let attempt = 0; attempt < (quick ? 2 : 3); attempt++) {
         try {
           if (onNote) onNote(model + (attempt ? " · 다시 시도 " + attempt : "") + " 호출 중…");
-          const r = await callOnce(model, system, contents, { json, schema, temperature, maxTokens }, signal);
-          if (model !== resolveModel(state.settings.model) && onNote) onNote("대체 모델 " + model + " 로 작성했습니다.");
+          const r = await callOnce(model, system, contents, { json, schema, temperature, maxTokens, timeoutMs }, signal);
+          if (model !== resolveModel(state.settings.model)) {
+            if (last && (last.code === 404 || last.code === 403)) {
+              state.settings.model = model;
+              Promise.resolve().then(() => (init_store(), store_exports)).then((s) => s.save("settings"));
+            }
+            if (onNote) onNote("대체 모델 " + model + " 로 작성했습니다.");
+          }
+          state.settings.aiOkAt = (/* @__PURE__ */ new Date()).toISOString();
+          state.settings.aiOkModel = model;
           return r;
         } catch (e) {
           last = e;
-          if (e.kind === "cancel") throw e;
+          if (e.kind === "cancel" || e.kind === "timeout") throw e;
           if (e.code === 400 || e.code === 401) throw e;
           if (e.code === 404 || e.code === 403) break;
           if (e.code === 429 && /한도/.test(e.message)) break;
@@ -1614,6 +1666,17 @@
           }
           break;
         }
+      }
+    }
+    if (last && (last.code === 404 || last.code === 403) && !autoTried) {
+      autoTried = true;
+      try {
+        if (onNote) onNote("쓸 수 있는 모델을 찾는 중…");
+        await autoPickModels();
+        Promise.resolve().then(() => (init_store(), store_exports)).then((s) => s.save("settings"));
+        return await generate({ system, contents, json, schema, temperature, maxTokens, signal, onNote, timeoutMs, quick });
+      } catch (e) {
+        last = e;
       }
     }
     throw last || new AIError("AI 호출에 실패했습니다.");
@@ -2152,9 +2215,11 @@
       c = c.replace(/^\s*\d{1,4}\s*[.\-/년월일]+\s*/, "").replace(/^\s*\(?[월화수목금토일]\)?\s*/, "").trim();
       if (c.length >= 2 && c.length <= 28 && PLACE_SUFFIX.some((s) => c.endsWith(s))) return c;
     }
-    m = /(?:장소|위치|회의장소|개최장소)\s*[:：]\s*([^\n]{2,40})/.exec(t2);
+    m = /(?:장소|위치|회의장소|개최장소)\s*[:：]\s*([^\n]{2,80})/.exec(t2);
     if (m) {
-      const c = cleanTitle(m[1]).split(/\s{2,}|\(/)[0].trim();
+      const parts = cleanTitle(m[1]).split(/\s*[,，/]\s*|\s{2,}/).map((x) => x.trim()).filter(Boolean);
+      const isWhen = (x) => /^(?:20\d{2}\s*[.\-년]|\d{1,2}\s*[.월]\s*\d{1,2}|\(?[월화수목금토일]\)|\d{1,2}\s*[:시])/.test(x) || /^[\d\s.:~\-()월화수목금토일년시분]+$/.test(x);
+      const c = (parts.find((x) => !isWhen(x)) || "").split("(")[0].trim();
       if (c) return c.slice(0, 30);
     }
     const re3 = new RegExp("([가-힣A-Za-z0-9]+(?:\\s[가-힣A-Za-z0-9]+){0,3}?(?:" + PLACE_SUFFIX.join("|") + "))", "g");
@@ -2469,7 +2534,8 @@
     },
     required: ["items"]
   };
-  var AI_SYS = () => "너는 교육청·학교 행정 업무 비서다. 붙여넣은 공문·메신저 글에서 사용자가 챙겨야 할 것을 뽑는다. 마감: 제출·회신·보고 기한이 있는 일. 일정: 회의·행사·출장·연수처럼 그 시각에 가야 하는 일. 업무: 날짜 없는 할 일이나 준비할 일. 메모: 나머지 참고 내용. 오늘은 " + todayStr() + "(" + "일월화수목금토"[(/* @__PURE__ */ new Date()).getDay()] + ")이다. 날짜는 YYYY-MM-DD, 시간은 HH:MM(24시간). 연도가 없으면 가장 가까운 앞날로 본다. '관련: 부서-1234(2026. 9. 1.)' 같은 문서번호 속 날짜는 기한이 아니다. 제목은 25자 안팎의 명사형(예: 2027 운영계획 제출). 한 글에 할 일이 여러 개면 나눈다. 마감에 시간이 없으면 18:00. 없는 값은 빈 문자열. 긴급·필수·즉시 같은 말이 있으면 prio를 긴급/높음으로.";
+  var AI_SYS = () => "너는 교육청·학교 행정 업무 비서다. 붙여넣은 공문·메신저 글에서 사용자가 챙겨야 할 것을 뽑는다. 마감: 제출·회신·보고 기한이 있는 일. 일정: 회의·행사·출장·연수처럼 그 시각에 가야 하는 일. 업무: 날짜 없는 할 일이나 준비할 일. 메모: 나머지 참고 내용. 오늘은 " + todayStr() + "(" + "일월화수목금토"[(/* @__PURE__ */ new Date()).getDay()] + `)이다. 날짜는 YYYY-MM-DD, 시간은 HH:MM(24시간). 연도가 없으면 가장 가까운 앞날로 본다. '관련: 부서-1234(2026. 9. 1.)' 같은 문서번호 속 날짜는 기한이 아니다. 제목은 25자 안팎의 명사형(예: 2027 운영계획 제출). 한 글에 할 일이 여러 개면 나눈다. 마감에 시간이 없으면 18:00. 없는 값은 빈 문자열. 긴급·필수·즉시 같은 말이 있으면 prio를 긴급/높음으로. 장소는 건물·방 이름만(날짜·시간 빼고). 참석 대상 명단·인사말·연락처는 항목으로 만들지 않는다.
+[예시] 글: "* 일시 및 장소: 2026. 12. 8.(화) 10:00~15:00, 부산아시아드시티 1층 누리움홀 ** 10시까지 참석자 등록" → [{"kind":"일정","title":"하반기 시민감사관 워크숍","date":"2026-12-08","time":"10:00","end_date":"","place":"부산아시아드시티 1층 누리움홀","prio":"보통"}] / 글: "운영계획을 12. 18.(금)까지 업무관리시스템으로 제출, 붙임 서식 작성" → [{"kind":"마감","title":"운영계획 제출(업무관리시스템)","date":"2026-12-18","time":"18:00",...}]`;
   function rowEl(r) {
     const el = h(`<div class="pc-row"><input type="checkbox" class="pc-on" checked>
     <select class="inp sm pc-k">${["마감", "일정", "업무", "메모"].map((k) => "<option" + (k === r.kind ? " selected" : "") + ">" + k + "</option>").join("")}</select>
@@ -2489,7 +2555,7 @@
     const useAI = hasKey();
     let touched = false;
     const body = h(`<div class="pc">
-    <div class="pc-status muted small" data-st>${useAI ? "✨ AI가 정리하는 중… (규칙으로 먼저 읽은 결과입니다)" : "규칙으로 읽은 결과입니다. 고친 뒤 [등록]을 누르세요."}</div>
+    <div class="pc-status small" data-st>${useAI ? "✨ AI가 정리하는 중…" : "규칙으로 읽은 결과입니다. 고친 뒤 [등록]을 누르세요."}</div>
     <div class="pc-list" data-list></div>
     <div class="row gap"><button class="btn sm" data-add>＋ 줄 추가</button><span class="grow"></span><button class="btn sm" data-ai hidden>AI 결과로 바꾸기</button></div>
     <details class="small"><summary>붙여넣은 글 보기</summary><pre class="pre scroll small">${esc(text2)}</pre></details>
@@ -2534,10 +2600,33 @@
         }
       }]
     });
-    if (useAI) {
+    const st = $("[data-st]", body);
+    const runAI = () => {
       const table2 = {};
-      const st = $("[data-st]", body);
-      generate({ system: AI_SYS(), contents: [{ role: "user", parts: [textPart(maskKeep(text2, table2))] }], json: true, schema: AI_SCHEMA, temperature: 0.1, maxTokens: 2048 }).then((r) => {
+      const ctl = new AbortController();
+      const t0 = Date.now();
+      let note = "Gemini에 보내는 중";
+      const tick2 = () => {
+        if (!body.isConnected) {
+          clearInterval(iv);
+          ctl.abort();
+          return;
+        }
+        st.innerHTML = "✨ AI가 정리하는 중… <b>" + Math.round((Date.now() - t0) / 1e3) + "초</b> · " + esc(note) + ' <button class="btn xs" data-stop>그만두고 이대로 등록</button>';
+        const stop = $("[data-stop]", st);
+        if (stop) stop.onclick = () => ctl.abort();
+      };
+      const iv = setInterval(tick2, 1e3);
+      tick2();
+      const done = (html) => {
+        clearInterval(iv);
+        st.innerHTML = html;
+        const re = $("[data-retry]", st);
+        if (re) re.onclick = runAI;
+      };
+      generate({ system: AI_SYS(), contents: [{ role: "user", parts: [textPart(maskKeep(text2.slice(0, 8e3), table2))] }], json: true, schema: AI_SCHEMA, temperature: 0.1, maxTokens: 2048, signal: ctl.signal, timeoutMs: 3e4, quick: true, onNote: (m) => {
+        note = m;
+      } }).then((r) => {
         let items = [];
         try {
           items = JSON.parse(r.text).items || [];
@@ -2546,25 +2635,25 @@
         }
         items = items.filter((x) => x && x.title).map((x) => ({ ...x, title: unmask(x.title, table2), place: unmask(x.place || "", table2), date: /^\d{4}-\d{2}-\d{2}$/.test(x.date || "") ? x.date : "", time: /^\d{2}:\d{2}$/.test(x.time || "") ? x.time : "" }));
         if (!body.isConnected) return;
-        if (!items.length) {
-          st.textContent = "AI가 뽑을 항목을 찾지 못해 규칙으로 읽은 결과를 그대로 둡니다.";
-          return;
-        }
+        const sec = Math.round((Date.now() - t0) / 1e3);
+        if (!items.length) return done('AI가 뽑을 항목을 찾지 못해 규칙으로 읽은 결과를 그대로 둡니다. <button class="btn xs" data-retry>다시 시도</button>');
         const apply = () => {
           fill(items);
-          st.textContent = "✨ AI가 " + items.length + "건으로 정리했습니다. 확인 후 [등록]을 누르세요.";
+          done("✅ AI가 <b>" + items.length + "건</b>으로 정리했습니다(" + sec + "초). 확인 후 [등록]을 누르세요.");
           $("[data-ai]", body).hidden = true;
         };
         if (touched) {
-          st.textContent = "✨ AI 결과(" + items.length + "건)가 왔습니다. 고치던 내용을 바꾸려면 [AI 결과로 바꾸기]를 누르세요.";
+          done("✨ AI 결과(" + items.length + "건)가 왔습니다. 고치던 내용을 바꾸려면 [AI 결과로 바꾸기]를 누르세요.");
           const btn = $("[data-ai]", body);
           btn.hidden = false;
           btn.onclick = apply;
         } else apply();
       }).catch((e) => {
-        if (body.isConnected) st.textContent = "AI 정리 실패: " + e.message + " — 규칙으로 읽은 결과로 등록할 수 있습니다.";
+        if (!body.isConnected) return;
+        done((e.kind === "cancel" ? "⏹ AI 정리를 그만뒀습니다." : "⚠ AI 정리 실패: " + esc(e.message)) + ' 규칙으로 읽은 결과로 등록할 수 있습니다. <button class="btn xs" data-retry>다시 시도</button>');
       });
-    }
+    };
+    if (useAI) runAI();
     const rows = await result;
     if (!rows) return;
     for (const r of rows) addItem(r.kind, { ...r, time: r.time || (r.kind === "마감" && r.date ? "18:00" : ""), body: text2 });
@@ -5066,7 +5155,8 @@ function out(o) {
      <label class="lbl">API 키 <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" class="small">키 받기 ↗</a></label>
      <div class="row gap"><input class="inp grow" type="password" data-s="geminiKey" autocomplete="off" placeholder="AIza…"><button class="btn sm" data-show>보기</button><button class="btn sm" data-test>연결 확인</button></div>
      <div class="two"><div><label class="lbl">기본 모델</label><input class="inp" list="models" data-s="model"></div><div><label class="lbl">대체 모델</label><input class="inp" list="models" data-s="fallbackModel"></div></div>
-     <datalist id="models">${MODEL_CATALOG.map(([m, n]) => '<option value="' + m + '">' + n + "</option>").join("")}</datalist>
+     <datalist id="models">${(s.modelList && s.modelList.length ? s.modelList.map((m) => [m, "내 키로 사용 가능"]) : MODEL_CATALOG).map(([m, n]) => '<option value="' + m + '">' + n + "</option>").join("")}</datalist>
+     <div class="row gap wrap"><button class="btn sm" data-models>🔎 내 키로 쓸 수 있는 모델 불러오기(자동 선택)</button><span class="small muted" data-aistat>${s.aiOkAt ? "마지막 성공: " + esc(s.aiOkModel || "") + " · " + esc(String(s.aiOkAt).slice(0, 16).replace("T", " ")) : "아직 성공 기록 없음"}</span></div>
      <label class="row gap"><input type="checkbox" data-c="maskPersonal"> 휴대전화·이메일·주민번호는 가려서 보내고 결과에서 되살리기</label>
      <label class="lbl">발송 범위 문구 발신 약칭</label><input class="inp" data-s="gmSender" placeholder="시교육청"></div>
    <div class="card sync-card" data-synccard><h3>📱 폰·PC 동기화 <small class="muted">내 구글 드라이브에 보관</small></h3><div data-syncbody></div></div>
@@ -5099,6 +5189,11 @@ function out(o) {
       i.value = s[i.dataset.s] ?? "";
       i.addEventListener("change", () => {
         s[i.dataset.s] = i.value.trim();
+        if (i.dataset.s === "geminiKey" && s.geminiKey) autoPickModels().then((r) => {
+          save("settings");
+          toast("✅ 키 확인 · 모델 자동 선택: " + r.main, 4e3);
+          renderSettings(el);
+        }).catch((e) => toast("키 확인 실패: " + e.message, 7e3));
         if (PROFILE_KEYS.includes(i.dataset.s)) {
           s.profileAt = (/* @__PURE__ */ new Date()).toISOString();
           save("profile");
@@ -5157,10 +5252,23 @@ function out(o) {
       if (!hasKey()) return toast("키를 먼저 넣어 주세요.");
       toast("확인 중…");
       try {
-        const r = await generate({ contents: [{ role: "user", parts: [textPart('"연결됨" 한 단어로만 답하세요.')] }], maxTokens: 20 });
+        const r = await generate({ contents: [{ role: "user", parts: [textPart('"연결됨" 한 단어로만 답하세요.')] }], maxTokens: 20, timeoutMs: 3e4 });
         toast("✅ " + r.model + " 연결됨", 3500);
+        renderSettings(el);
       } catch (e) {
-        toast("❌ " + e.message, 6e3);
+        toast("❌ " + e.message, 7e3);
+      }
+    };
+    $("[data-models]", page).onclick = async () => {
+      if (!hasKey()) return toast("키를 먼저 넣어 주세요.");
+      toast("모델 목록을 불러오는 중…");
+      try {
+        const r = await autoPickModels();
+        save("settings");
+        toast("✅ 기본 " + r.main + (r.fb ? " · 대체 " + r.fb : "") + " (모두 " + r.list.length + "개)", 5e3);
+        renderSettings(el);
+      } catch (e) {
+        toast("❌ " + e.message, 7e3);
       }
     };
     $("[data-shortcut]", page).onclick = () => {
