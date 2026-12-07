@@ -453,10 +453,22 @@ class Handler(BaseHTTPRequestHandler):
             self._json(500, {"error": str(e)})
 
 
+class LocalServer(HTTPServer):
+    """윈도우는 같은 포트를 두 프로그램이 함께 잡을 수 있어(주소 재사용) 막아 둡니다."""
+    allow_reuse_address = os.name != "nt"     # 리눅스·맥은 같이 잡을 수 없어 그대로 둠
+
+    def server_bind(self):
+        import socket
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        HTTPServer.server_bind(self)
+
+
 def _local_get(path):
     try:
         import urllib.request
-        with urllib.request.urlopen("http://127.0.0.1:%d%s" % (PORT, path), timeout=2) as r:
+        op = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # 학교 프록시를 거치지 않게
+        with op.open("http://127.0.0.1:%d%s" % (PORT, path), timeout=2) as r:
             return json.loads(r.read().decode("utf-8") or "{}")
     except Exception:
         return None
@@ -471,22 +483,25 @@ def main():
     if os.name != "nt":
         log("※ Windows 가 아니라 한글을 쓸 수 없습니다. 연결 확인만 됩니다.")
     srv = None
-    for attempt in range(2):
+    # 이미 켜져 있는 도우미가 있는지 먼저 물어봅니다.
+    old = _local_get("/ping")
+    if old:
+        if old.get("version") == VERSION and (old.get("avatar") or {}).get("running"):
+            _local_get("/avatar/show?on=1")      # 같은 버전: 숨긴 비서만 다시 부르고 끝
+            log("이미 켜져 있어 비서만 다시 불렀습니다.")
+            return
+        log("예전 도우미(%s)를 끄고 새로 켭니다." % old.get("version"))
+        _local_get("/quit")
+        for _ in range(20):
+            time.sleep(0.25)
+            if not _local_get("/ping"):
+                break
+    for attempt in range(20):
         try:
-            srv = HTTPServer(("127.0.0.1", PORT), Handler)   # 내 PC 안에서만 받습니다
+            srv = LocalServer(("127.0.0.1", PORT), Handler)   # 내 PC 안에서만 받습니다
             break
         except OSError:
-            if attempt:
-                break
-            # 이미 켜져 있음: 같은 버전이면 숨긴 비서만 다시 부르고 끝, 예전 버전이면 끄고 새로 켭니다.
-            old = _local_get("/ping")
-            if old and old.get("version") == VERSION and old.get("avatar"):
-                _local_get("/avatar/show?on=1")
-                log("이미 켜져 있어 비서만 다시 불렀습니다.")
-                return
-            log("예전 도우미(%s)를 끄고 새로 켭니다." % (old or {}).get("version"))
-            _local_get("/quit")
-            time.sleep(2)
+            time.sleep(0.5)
     if srv is None:
         if FROZEN and "--quiet" not in sys.argv:
             msgbox("AD 도우미를 켜지 못했습니다. 컴퓨터를 다시 켠 뒤 실행해 주세요.")

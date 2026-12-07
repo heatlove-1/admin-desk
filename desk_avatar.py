@@ -185,7 +185,56 @@ def greet_text(st, b):
 
 
 # ------------------------------------------------------------------ AD 창 앞으로
-def bring_ad(url):
+BROWSERS = {
+    "chrome": [r"%ProgramFiles%\Google\Chrome\Application\chrome.exe", r"%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe",
+               r"%LocalAppData%\Google\Chrome\Application\chrome.exe"],
+    "edge": [r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe", r"%ProgramFiles%\Microsoft\Edge\Application\msedge.exe"],
+    "whale": [r"%ProgramFiles%\Naver\Naver Whale\Application\whale.exe", r"%ProgramFiles(x86)%\Naver\Naver Whale\Application\whale.exe",
+              r"%LocalAppData%\Naver\Naver Whale\Application\whale.exe"],
+}
+APP_PATH = {"chrome": "chrome.exe", "edge": "msedge.exe", "whale": "whale.exe"}
+
+
+def find_browser(name):
+    for p in BROWSERS.get(name, []):
+        p = os.path.expandvars(p)
+        if os.path.isfile(p):
+            return p
+    if os.name == "nt":
+        try:
+            import winreg
+            for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+                try:
+                    with winreg.OpenKey(root, "Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\" + APP_PATH[name]) as k:
+                        v = winreg.QueryValue(k, None)
+                        if v and os.path.isfile(v.strip('"')):
+                            return v.strip('"')
+                except OSError:
+                    pass
+        except Exception:
+            pass
+    return None
+
+
+def open_url(url, prefer="chrome"):
+    """AD를 쓰던 브라우저(없으면 크롬 → 엣지 → 웨일 → 기본 브라우저)로 엽니다."""
+    order = [prefer] + [b for b in ("chrome", "edge", "whale") if b != prefer]
+    for b in order:
+        exe = find_browser(b) if b in BROWSERS else None
+        if exe:
+            try:
+                import subprocess
+                subprocess.Popen([exe, url])
+                return
+            except Exception as e:
+                _log("브라우저 열기 실패 %s: %s" % (b, e))
+    try:
+        webbrowser.open(url)
+    except Exception:
+        pass
+
+
+def bring_ad(url, prefer="chrome"):
     """열려 있는 AD 창을 앞으로 꺼냅니다. 못 찾으면 브라우저로 AD를 엽니다."""
     if os.name == "nt":
         try:
@@ -216,16 +265,82 @@ def bring_ad(url):
                 return True
         except Exception as e:
             _log("AD 창 찾기 실패: %s" % e)
+    open_url(url or DEFAULT_URL, prefer)
+    return False
+
+
+
+# ------------------------------------------------------------------ 화면 도우미
+def mix(c1, c2, t):
+    """두 색을 섞음(t=0 → c1, t=1 → c2)."""
     try:
-        webbrowser.open(url or DEFAULT_URL)
+        a = [int(c1[i:i + 2], 16) for i in (1, 3, 5)]
+        b = [int(c2[i:i + 2], 16) for i in (1, 3, 5)]
+        return "#%02x%02x%02x" % tuple(round(a[i] + (b[i] - a[i]) * t) for i in range(3))
+    except Exception:
+        return c1
+
+
+def dpi_aware():
+    """글자가 흐리게 보이지 않도록(윈도우 배율 125%·150%)."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        try:
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        except Exception:
+            ctypes.windll.user32.SetProcessDPIAware()
     except Exception:
         pass
-    return False
+
+
+def work_area(x, y, fallback):
+    """(x, y)가 있는 모니터의 작업 영역(작업 표시줄 뺀 곳) → (왼, 위, 오른, 아래)."""
+    if os.name == "nt":
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            class MONITORINFO(ctypes.Structure):
+                _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
+                            ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
+            u = ctypes.windll.user32
+            u.MonitorFromPoint.restype = ctypes.c_void_p
+            h = u.MonitorFromPoint(wintypes.POINT(int(x), int(y)), 2)   # 가장 가까운 모니터
+            mi = MONITORINFO()
+            mi.cbSize = ctypes.sizeof(MONITORINFO)
+            if u.GetMonitorInfoW(ctypes.c_void_p(h), ctypes.byref(mi)):
+                r = mi.rcWork
+                return (r.left, r.top, r.right, r.bottom)
+        except Exception:
+            pass
+    return fallback
+
+
+def virtual_screen(fallback):
+    """모니터 여러 대를 합친 전체 화면."""
+    if os.name == "nt":
+        try:
+            import ctypes
+            g = ctypes.windll.user32.GetSystemMetrics
+            x, y, w, h = g(76), g(77), g(78), g(79)
+            if w and h:
+                return (x, y, x + w, y + h)
+        except Exception:
+            pass
+    return fallback
+
+
+def round_rect(cv, x1, y1, x2, y2, r, **kw):
+    pts = [x1 + r, y1, x2 - r, y1, x2, y1, x2, y1 + r, x2, y2 - r, x2, y2, x2 - r, y2,
+           x1 + r, y2, x1, y2, x1, y2 - r, x1, y1 + r, x1, y1]
+    return cv.create_polygon(pts, smooth=True, **kw)
 
 
 # ------------------------------------------------------------------ 화면(tk)
 class Avatar:
-    W = 140      # 비서 그림 너비(px)
+    W = 140      # 비서 그림 너비(px) — 화면 배율에 맞춰 키움
 
     def __init__(self, bridge, tk, Image, ImageTk):
         self.b, self.tk, self.Image, self.ImageTk = bridge, tk, Image, ImageTk
@@ -242,8 +357,14 @@ class Avatar:
         self.alarmed = set()
         self.force_show = False
 
+        dpi_aware()
         r = self.root = tk.Tk()
         r.title("AD 비서")
+        try:
+            self.S = max(1.0, min(2.5, r.winfo_fpixels("1i") / 96.0))
+        except Exception:
+            self.S = 1.0
+        self.W = int(140 * self.S)
         r.overrideredirect(True)
         r.configure(bg=KEY)
         try:
@@ -305,16 +426,29 @@ class Avatar:
         self.hold = time.time() + sec if sec else 0
 
     # ---------- 위치
+    def px(self, v):
+        return int(v * self.S)
+
+    def screen_fallback(self):
+        return (0, 0, self.root.winfo_screenwidth(), self.root.winfo_screenheight())
+
+    def area(self):
+        """비서가 있는 모니터의 작업 영역."""
+        cx = self.root.winfo_x() + self.W // 2
+        cy = self.root.winfo_y() + (self.lbl.winfo_height() or self.px(180)) // 2
+        return work_area(cx, cy, self.screen_fallback())
+
     def place_home(self):
         self.root.update_idletasks()
-        sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
         w = self.W
-        h = self.lbl.winfo_reqheight() or 180
+        h = self.lbl.winfo_reqheight() or self.px(180)
         p = self.prefs.get("pos")
-        if p and 0 <= p[0] < sw - 40 and 0 <= p[1] < sh - 40:
+        vl, vt, vr, vb = virtual_screen(self.screen_fallback())
+        if p and vl <= p[0] < vr - 40 and vt <= p[1] < vb - 40:
             x, y = p
         else:
-            x, y = sw - w - 24, sh - h - 56
+            l, t, rr, b = work_area(0, 0, self.screen_fallback())   # 주 모니터 오른쪽 아래
+            x, y = rr - w - self.px(16), b - h - self.px(4)
         self.root.geometry("+%d+%d" % (x, y))
 
     def on_press(self, e):
@@ -454,29 +588,63 @@ class Avatar:
                 pass
             self.bubble = None
 
+    def rounded(self, build, fill, outline, radius=14, tail=None):
+        """둥근 모서리 창. build(frame)으로 내용을 채움. tail='down' 이면 아래 꼬리(말풍선)."""
+        tk = self.tk
+        top = tk.Toplevel(self.root)
+        top.overrideredirect(True)
+        top.attributes("-topmost", True)
+        top.configure(bg=KEY)
+        try:
+            top.attributes("-transparentcolor", KEY)
+        except Exception:
+            pass
+        cv = tk.Canvas(top, bg=KEY, highlightthickness=0, bd=0)
+        cv.pack()
+        inner = tk.Frame(cv, bg=fill)
+        build(inner)
+        top.update_idletasks()
+        r = self.px(radius)
+        pad = self.px(radius * 0.45)
+        iw, ih = inner.winfo_reqwidth(), inner.winfo_reqheight()
+        tail_h = self.px(10) if tail else 0
+        w, h = iw + pad * 2 + 2, ih + pad * 2 + 2
+        cv.configure(width=w, height=h + tail_h)
+        round_rect(cv, 1, 1, w - 2, h - 2, r, fill=fill, outline=outline, width=1)
+        if tail:
+            tx = w - self.px(46)
+            cv.create_polygon(tx - self.px(9), h - 3, tx + self.px(9), h - 3, tx + self.px(4), h - 2 + tail_h, fill=fill, outline=fill)
+            cv.create_line(tx - self.px(9), h - 2, tx + self.px(4), h - 2 + tail_h, tx + self.px(9), h - 2, fill=outline)
+        cv.create_window(pad + 1, pad + 1, window=inner, anchor="nw")
+        return top, w, h + tail_h
+
+    def place_near(self, win, w, h, above_gap=0, right_pad=0):
+        """비서 머리 위(오른쪽 맞춤)에 두고, 모니터 밖으로 나가지 않게."""
+        l, t, rr, b = self.area()
+        ax, ay = self.root.winfo_x(), self.root.winfo_y()
+        x = ax + self.W - w - right_pad
+        y = ay - h + above_gap
+        if y < t + 4:                      # 위에 자리가 없으면 비서 왼쪽에
+            y = max(t + 4, min(ay, b - h - 4))
+            x = ax - w - 6
+        x = max(l + 4, min(x, rr - w - 4))
+        y = max(t + 4, min(y, b - h - 4))
+        win.geometry("+%d+%d" % (x, y))
+
     def say(self, text, sec=6, expr=None):
         if not self.b.visible:
             return
         tk = self.tk
         self.hide_bubble()
-        bw = tk.Toplevel(self.root)
-        bw.overrideredirect(True)
-        bw.attributes("-topmost", True)
         th = self.theme()
-        fr = tk.Frame(bw, bg=th["card"], highlightbackground=th["border"], highlightthickness=1)
-        fr.pack()
-        lb = tk.Label(fr, text=text, bg=th["card"], fg=th["fg"], font=(FONT, 10), justify="left", wraplength=230, padx=12, pady=9)
-        lb.pack()
-        for w in (bw, fr, lb):
-            w.bind("<Button-1>", lambda e: self.hide_bubble())
-        bw.update_idletasks()
-        w, h = bw.winfo_reqwidth(), bw.winfo_reqheight()
-        x = self.root.winfo_x() + self.W - w - 6
-        y = self.root.winfo_y() - h + 14
-        if y < 0:
-            y = self.root.winfo_y() + 30
-            x = self.root.winfo_x() - w - 4
-        bw.geometry("+%d+%d" % (max(0, x), max(0, y)))
+
+        def build(f):
+            lb = tk.Label(f, text=text, bg=th["card"], fg=th["fg"], font=(FONT, 10), justify="left", wraplength=self.px(250))
+            lb.pack()
+            lb.bind("<Button-1>", lambda e: self.hide_bubble())
+        bw, w, h = self.rounded(build, th["card"], th["border"], radius=14, tail="down")
+        bw.bind("<Button-1>", lambda e: self.hide_bubble())
+        self.place_near(bw, w, h, above_gap=self.px(12), right_pad=self.px(4))
         self.bubble = bw
         bw.after(int(sec * 1000), lambda b=bw: (self.bubble is b) and self.hide_bubble())
         self.set_expr(expr or random.choice(["point", "normal_t"]), min(3, sec))
@@ -546,12 +714,12 @@ class Avatar:
 
     def go(self, view):
         self.b.push({"type": "go", "view": view})
-        bring_ad(self.url())
+        bring_ad(self.url(), self.st.get("browser") or "chrome")
 
     def open_item(self, x):
         self.b.push({"type": "open", "id": x.get("id")})
         self.close_panel()
-        bring_ad(self.url())
+        bring_ad(self.url(), self.st.get("browser") or "chrome")
 
     def done_item(self, x):
         self.b.push({"type": "done", "id": x.get("id")})
@@ -568,7 +736,7 @@ class Avatar:
         self.b.push({"type": "paste", "text": text})
         self.close_panel()
         self.say("AD에서 정리해서 등록할게요.", 3, "note")
-        bring_ad(self.url())
+        bring_ad(self.url(), self.st.get("browser") or "chrome")
 
     def paste_clip(self):
         try:
@@ -606,7 +774,7 @@ class Avatar:
 
         def after():
             self.say("파일 %d개를 받았어요.\nAD에서 할 일을 골라 주세요." % len(items), 5, "ok")
-            bring_ad(self.url())
+            bring_ad(self.url(), self.st.get("browser") or "chrome")
         self.root.after(0, after)
 
     # ---------- 색
@@ -633,108 +801,140 @@ class Avatar:
                 pass
             self.panel = None
 
+    def face(self, bg):
+        """패널 머리에 쓸 동그란 얼굴."""
+        key = (self.char, bg)
+        if getattr(self, "_face_key", None) == key:
+            return self._face
+        try:
+            Image = self.Image
+            src = Image.open(os.path.join(self.dir, self.char + "_normal.png")).convert("RGBA")
+            n = self.px(40)
+            big = n * 4
+            f = src.crop((30, 25, 200, 195)).resize((big, big), Image.LANCZOS)
+            from PIL import ImageDraw
+            m = Image.new("L", (big, big), 0)
+            ImageDraw.Draw(m).ellipse((0, 0, big - 1, big - 1), fill=255)
+            circle_bg = Image.new("RGBA", (big, big), mix(bg, "#000000", 0.04))
+            circle_bg.alpha_composite(f)
+            out = Image.new("RGBA", (big, big), bg)
+            out.paste(circle_bg, (0, 0), m)
+            self._face = self.ImageTk.PhotoImage(out.convert("RGB").resize((n, n), Image.LANCZOS))
+            self._face_key = key
+            return self._face
+        except Exception:
+            return None
+
     def open_panel(self):
         tk = self.tk
         old = self.panel
         self.hide_bubble()
         th = self.theme()
         b = briefing(self.st)
-        p = tk.Toplevel(self.root)
-        p.overrideredirect(True)
-        p.attributes("-topmost", True)
-        p.configure(bg=th["border"])
-        box = tk.Frame(p, bg=th["card"], padx=0, pady=0)
-        box.pack(padx=1, pady=1, fill="both", expand=True)
+        card, fg, sub, bd = th["card"], th["fg"], th["sub"], th["border"]
+        soft = mix(card, fg, 0.05)
+        W = self.px(380)
+        G = {"overdue": ("⚠", "기한 지남", th["danger"]), "today_sc": ("📅", "오늘 일정", "#2563eb"),
+             "today_dl": ("⏰", "오늘 마감", "#e5484d"), "soon": ("⌛", "3일 안 마감", "#e8590c"), "tasks": ("☑", "할 일", th["ok"])}
 
-        # 머리
-        hd = tk.Frame(box, bg=th["card"])
-        hd.pack(fill="x", padx=12, pady=(10, 6))
-        nm = self.st.get("name") or ("비비" if self.char == "f" else "바이브")
-        tk.Label(hd, text="🙋 " + nm, bg=th["card"], fg=th["fg"], font=(FONT, 11, "bold")).pack(side="left")
-        tk.Label(hd, text="  " + (self.st.get("call") or "선생님") + "의 오늘", bg=th["card"], fg=th["sub"], font=(FONT, 9)).pack(side="left")
-        x = tk.Label(hd, text="✕", bg=th["card"], fg=th["sub"], font=(FONT, 11), cursor="hand2")
-        x.pack(side="right")
-        x.bind("<Button-1>", lambda e: self.close_panel())
-        tk.Frame(box, bg=th["border"], height=1).pack(fill="x")
+        def build(f):
+            f.configure(width=W)
+            # 머리
+            hd = tk.Frame(f, bg=card)
+            hd.pack(fill="x", pady=(0, self.px(8)))
+            im = self.face(card)
+            if im is not None:
+                tk.Label(hd, image=im, bg=card).pack(side="left", padx=(0, self.px(10)))
+            nm = tk.Frame(hd, bg=card)
+            nm.pack(side="left")
+            tk.Label(nm, text=self.st.get("name") or ("비비" if self.char == "f" else "바이브"), bg=card, fg=fg, font=(FONT, 12, "bold")).pack(anchor="w")
+            tk.Label(nm, text=(self.st.get("call") or "선생님") + "의 오늘", bg=card, fg=sub, font=(FONT, 9)).pack(anchor="w")
+            x = tk.Label(hd, text="✕", bg=card, fg=sub, font=(FONT, 12), cursor="hand2", padx=self.px(6))
+            x.pack(side="right", anchor="n")
+            x.bind("<Button-1>", lambda e: self.close_panel())
+            tk.Frame(f, bg=bd, height=1, width=W).pack(fill="x", pady=(0, self.px(8)))
 
-        body = tk.Frame(box, bg=th["card"])
-        body.pack(fill="both", expand=True, padx=12, pady=8)
+            # 요약 칩
+            sm = tk.Frame(f, bg=card)
+            sm.pack(fill="x", pady=(0, self.px(6)))
+            for icon, label, n, warn in [("📅", "일정", len(b["today_sc"]), False), ("⏰", "마감", len(b["today_dl"]), False),
+                                         ("⌛", "3일 안", len(b["soon"]), False), ("☑", "할 일", len(b["tasks"]), False),
+                                         ("⚠", "지남", len(b["overdue"]), True)]:
+                hot = warn and n
+                bgc = mix(card, th["danger"], 0.12) if hot else (mix(card, th["accent"], 0.08) if n else soft)
+                col = th["danger"] if hot else (fg if n else sub)
+                tk.Label(sm, text="%s %s %d" % (icon, label, n), bg=bgc, fg=col, font=(FONT, 9, "bold" if n else "normal"),
+                         padx=self.px(7), pady=self.px(3)).pack(side="left", padx=(0, self.px(4)))
 
-        # 요약
-        sm = tk.Frame(body, bg=th["card"])
-        sm.pack(fill="x", pady=(0, 6))
-        for icon, label, n, warn in [("📅", "일정", len(b["today_sc"]), False), ("⏰", "마감", len(b["today_dl"]), False),
-                                     ("⌛", "3일 안", len(b["soon"]), False), ("☑", "할 일", len(b["tasks"]), False),
-                                     ("⚠", "지남", len(b["overdue"]), True)]:
-            col = th["danger"] if (warn and n) else (th["fg"] if n else th["sub"])
-            tk.Label(sm, text="%s %s %d" % (icon, label, n), bg=th["bg"], fg=col, font=(FONT, 9, "bold" if n else "normal"),
-                     padx=6, pady=2).pack(side="left", padx=(0, 4))
+            # 목록(그룹별 상자)
+            any_item = False
+            for key in ("overdue", "today_sc", "today_dl", "soon", "tasks"):
+                arr = b[key]
+                if not arr:
+                    continue
+                any_item = True
+                icon, title, color = G[key]
+                box = tk.Frame(f, bg=mix(card, color, 0.35))          # 테두리 색
+                box.pack(fill="x", pady=self.px(4))
+                inner = tk.Frame(box, bg=card)
+                inner.pack(fill="x", padx=1, pady=1)
+                gh = tk.Frame(inner, bg=mix(card, color, 0.10))
+                gh.pack(fill="x")
+                tk.Label(gh, text="%s %s" % (icon, title), bg=gh["bg"], fg=color, font=(FONT, 9, "bold"),
+                         padx=self.px(9), pady=self.px(4)).pack(side="left")
+                tk.Label(gh, text=" %d " % len(arr), bg=color, fg="#ffffff", font=(FONT, 8, "bold")).pack(side="right", padx=self.px(8))
+                for it in arr[:5]:
+                    self._row(inner, it, color, th, W)
+                if len(arr) > 5:
+                    more = tk.Label(inner, text="외 %d건 · AD에서 보기 ›" % (len(arr) - 5), bg=card, fg=th["accent"], font=(FONT, 8), cursor="hand2")
+                    more.pack(anchor="e", padx=self.px(8), pady=(0, self.px(4)))
+                    more.bind("<Button-1>", lambda e: (self.close_panel(), self.go("home")))
+            if not any_item:
+                msg = "오늘은 챙길 일이 없어요 👍"
+                if not self.st.get("items") and not self.st.get("savedAt"):
+                    msg = "아직 AD와 연결되지 않았어요.\n[AD 열기]를 한 번 눌러 주세요."
+                tk.Label(f, text=msg, bg=card, fg=sub, font=(FONT, 10), pady=self.px(12)).pack()
 
-        any_item = False
-        for key, icon, title, color in [("overdue", "⚠", "기한 지남", th["danger"]), ("today_sc", "📅", "오늘 일정", "#2563eb"),
-                                        ("today_dl", "⏰", "오늘 마감", "#e5484d"), ("soon", "⌛", "3일 안 마감", "#d9480f"),
-                                        ("tasks", "☑", "할 일", th["ok"])]:
-            arr = b[key]
-            if not arr:
-                continue
-            any_item = True
-            g = tk.Frame(body, bg=th["card"], highlightbackground=th["border"], highlightthickness=1)
-            g.pack(fill="x", pady=4)
-            gh = tk.Frame(g, bg=th["bg"])
-            gh.pack(fill="x")
-            tk.Label(gh, text="%s %s" % (icon, title), bg=th["bg"], fg=color, font=(FONT, 9, "bold"), padx=8, pady=3).pack(side="left")
-            tk.Label(gh, text=str(len(arr)), bg=color, fg="#ffffff", font=(FONT, 8, "bold"), padx=6).pack(side="right", padx=6, pady=3)
-            for it in arr[:5]:
-                self._row(g, it, color, th)
-            if len(arr) > 5:
-                tk.Label(g, text="외 %d건 · AD에서 보기" % (len(arr) - 5), bg=th["card"], fg=th["sub"], font=(FONT, 8), pady=2).pack(anchor="e", padx=8)
-        if not any_item:
-            msg = "오늘은 챙길 일이 없어요 👍"
-            if not self.st.get("items") and not self.st.get("savedAt"):
-                msg = "아직 AD와 연결되지 않았어요.\n[AD 열기]를 한 번 눌러 주세요."
-            tk.Label(body, text=msg, bg=th["card"], fg=th["sub"], font=(FONT, 10), pady=10).pack()
+            # 붙여 넣어 등록
+            ta_box = tk.Frame(f, bg=bd)
+            ta_box.pack(fill="x", pady=(self.px(10), 0))
+            ta = tk.Text(ta_box, height=3, font=(FONT, 9), bg=soft, fg=fg, relief="flat", wrap="char",
+                         padx=self.px(8), pady=self.px(6), insertbackground=fg, bd=0, highlightthickness=0)
+            ta.pack(fill="x", padx=1, pady=1)
+            hint = "여기에 공문·메시지를 붙여 넣으면 마감·일정·업무로 정리해요"
+            ta.insert("1.0", hint)
+            ta.configure(fg=sub)
 
-        # 붙여 넣어 등록
-        tk.Label(body, text="공문·메시지를 붙여 넣고 [등록] → 마감/일정/업무로 정리", bg=th["card"], fg=th["sub"], font=(FONT, 8)).pack(anchor="w", pady=(8, 2))
-        ta = tk.Text(body, height=3, width=40, font=(FONT, 9), bg=th["bg"], fg=th["fg"], relief="flat",
-                     highlightbackground=th["border"], highlightthickness=1, wrap="char")
-        ta.pack(fill="x")
-        rowp = tk.Frame(body, bg=th["card"])
-        rowp.pack(fill="x", pady=(4, 0))
-        self._btn(rowp, "📥 복사한 글 바로 등록", self.paste_clip, th).pack(side="left")
-        self._btn(rowp, "등록", lambda: self.paste_text(ta.get("1.0", "end")), th, primary=True).pack(side="right")
-        ta.bind("<Control-Return>", lambda e: (self.paste_text(ta.get("1.0", "end")), "break")[1])
+            def clear_hint(e):
+                if ta.get("1.0", "end").strip() == hint:
+                    ta.delete("1.0", "end")
+                    ta.configure(fg=fg)
+            ta.bind("<FocusIn>", clear_hint)
+            ta.bind("<Control-Return>", lambda e: (self.paste_text(self._ta_text(ta, hint)), "break")[1])
+            rowp = tk.Frame(f, bg=card)
+            rowp.pack(fill="x", pady=(self.px(5), 0))
+            self._btn(rowp, "📥 복사한 글 바로 등록", self.paste_clip, th).pack(side="left")
+            self._btn(rowp, "등록", lambda: self.paste_text(self._ta_text(ta, hint)), th, primary=True).pack(side="right")
 
-        # 바로 가기
-        r1 = tk.Frame(body, bg=th["card"])
-        r1.pack(fill="x", pady=(8, 0))
-        for label, view in [("🖥 AD 열기", "home"), ("📄 공문", "gongmun"), ("🧰 파일 도구", "files"), ("🚗 여비", "yeobi"), ("📅 달력", "schedule")]:
-            self._btn(r1, label, lambda v=view: (self.close_panel(), self.go(v)), th).pack(side="left", padx=(0, 4))
-        r2 = tk.Frame(body, bg=th["card"])
-        r2.pack(fill="x", pady=(4, 0))
-        for name, u in AI_SITES:
-            self._btn(r2, name, lambda u=u: webbrowser.open(u), th).pack(side="left", padx=(0, 4))
-        tk.Label(r2, text="파일은 저한테 끌어 놓으세요", bg=th["card"], fg=th["sub"], font=(FONT, 8)).pack(side="right")
-        ft = tk.Frame(body, bg=th["card"])
-        ft.pack(fill="x", pady=(8, 0))
-        self._btn(ft, "👦/👧 바꾸기", self.switch_char, th).pack(side="left")
-        self._btn(ft, "🙈 비서 숨기기", self.hide_me, th).pack(side="right")
+            # 바로 가기
+            r1 = tk.Frame(f, bg=card)
+            r1.pack(fill="x", pady=(self.px(10), 0))
+            for label, view in [("🖥 AD 열기", "home"), ("📄 공문", "gongmun"), ("🧰 파일", "files"), ("🚗 여비", "yeobi"), ("📅 달력", "schedule")]:
+                self._btn(r1, label, lambda v=view: (self.close_panel(), self.go(v)), th).pack(side="left", padx=(0, self.px(4)))
+            r2 = tk.Frame(f, bg=card)
+            r2.pack(fill="x", pady=(self.px(5), 0))
+            for (name, u), col in zip(AI_SITES, ["#4285f4", "#d97757", "#10a37f"]):
+                self._btn(r2, name, lambda u=u: open_url(u, self.st.get("browser") or "chrome"), th, color=col).pack(side="left", padx=(0, self.px(4)))
+            tk.Frame(f, bg=bd, height=1).pack(fill="x", pady=(self.px(10), self.px(6)))
+            ft = tk.Frame(f, bg=card)
+            ft.pack(fill="x")
+            tk.Label(ft, text="파일은 저한테 끌어 놓으세요", bg=card, fg=sub, font=(FONT, 8)).pack(side="left")
+            self._btn(ft, "🙈 숨기기", self.hide_me, th, ghost=True).pack(side="right")
+            self._btn(ft, "👦/👧", self.switch_char, th, ghost=True).pack(side="right", padx=(0, self.px(4)))
 
+        p, w, h = self.rounded(build, card, bd, radius=16)
         p.bind("<Escape>", lambda e: self.close_panel())
-        # 자리 잡기: 비서 왼쪽 위, 화면 안으로
-        p.update_idletasks()
-        w, h = p.winfo_reqwidth(), p.winfo_reqheight()
-        sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
-        ax, ay = self.root.winfo_x(), self.root.winfo_y()
-        x = ax + self.W - w
-        if x < 4:
-            x = ax + self.W + 4
-        y = ay - h + 40
-        if y < 4:
-            y = 4
-        if y + h > sh - 40:
-            y = max(4, sh - 40 - h)
-        p.geometry("+%d+%d" % (min(max(4, x), sw - w - 4), y))
+        self.place_near(p, w, h, above_gap=-self.px(4))
         self.panel = p
         if old is not None:
             try:
@@ -747,30 +947,57 @@ class Avatar:
             pass
         self.set_expr("wave", 2)
 
-    def _btn(self, parent, text, cmd, th, primary=False):
-        bg = th["accent"] if primary else th["bg"]
-        fg = "#ffffff" if primary else th["fg"]
-        b = self.tk.Label(parent, text=text, bg=bg, fg=fg, font=(FONT, 9, "bold" if primary else "normal"), padx=8, pady=3, cursor="hand2")
+    def _ta_text(self, ta, hint):
+        t = ta.get("1.0", "end").strip()
+        return "" if t == hint else t
+
+    def _btn(self, parent, text, cmd, th, primary=False, color=None, ghost=False):
+        card = th["card"]
+        if primary:
+            bg, fg, hov = th["accent"], "#ffffff", mix(th["accent"], "#000000", 0.12)
+        elif color:
+            bg, fg, hov = mix(card, color, 0.10), color, mix(card, color, 0.20)
+        elif ghost:
+            bg, fg, hov = card, th["sub"], mix(card, th["fg"], 0.06)
+        else:
+            bg, fg, hov = mix(card, th["fg"], 0.06), th["fg"], mix(card, th["fg"], 0.12)
+        b = self.tk.Label(parent, text=text, bg=bg, fg=fg, font=(FONT, 9, "bold" if (primary or color) else "normal"),
+                          padx=self.px(9), pady=self.px(4), cursor="hand2")
         b.bind("<Button-1>", lambda e: cmd())
+        b.bind("<Enter>", lambda e: b.configure(bg=hov))
+        b.bind("<Leave>", lambda e: b.configure(bg=bg))
         return b
 
-    def _row(self, parent, it, color, th):
+    def _row(self, parent, it, color, th, W):
         tk = self.tk
-        r = tk.Frame(parent, bg=th["card"])
-        r.pack(fill="x", padx=6, pady=2)
-        tk.Label(r, text=when_label(it), bg=th["bg"], fg=color, font=(FONT, 8, "bold"), width=6, pady=2).pack(side="left")
-        tx = tk.Frame(r, bg=th["card"])
-        tx.pack(side="left", fill="x", expand=True, padx=6)
-        t = tk.Label(tx, text=(it.get("title") or "")[:34], bg=th["card"], fg=th["fg"], font=(FONT, 9, "bold"), anchor="w", cursor="hand2")
+        card, fg, sub = th["card"], th["fg"], th["sub"]
+        hov = mix(card, color, 0.06)
+        r = tk.Frame(parent, bg=card)
+        r.pack(fill="x", padx=self.px(6), pady=self.px(2))
+        badge = tk.Label(r, text=when_label(it), bg=mix(card, color, 0.14), fg=color, font=(FONT, 8, "bold"),
+                         width=6, pady=self.px(3))
+        badge.pack(side="left", anchor="n", pady=self.px(2))
+        tx = tk.Frame(r, bg=card)
+        tx.pack(side="left", fill="x", expand=True, padx=self.px(8))
+        t = tk.Label(tx, text=it.get("title") or "", bg=card, fg=fg, font=(FONT, 9, "bold"), anchor="w", justify="left",
+                     wraplength=W - self.px(130), cursor="hand2")
         t.pack(fill="x")
         meta = " · ".join([v for v in [it.get("time") if it.get("kind") != "schedule" else "", it.get("place") or ""] if v])
+        widgets = [r, tx, t]
         if meta:
-            tk.Label(tx, text=meta[:40], bg=th["card"], fg=th["sub"], font=(FONT, 8), anchor="w").pack(fill="x")
-        t.bind("<Button-1>", lambda e: self.open_item(it))
-        ck = tk.Label(r, text="✓", bg=th["card"], fg=th["sub"], font=(FONT, 10, "bold"), cursor="hand2",
-                      highlightbackground=th["border"], highlightthickness=1, padx=5)
-        ck.pack(side="right")
+            m = tk.Label(tx, text=meta, bg=card, fg=sub, font=(FONT, 8), anchor="w")
+            m.pack(fill="x")
+            widgets.append(m)
+        ck = tk.Label(r, text="✓", bg=card, fg=sub, font=(FONT, 10, "bold"), cursor="hand2",
+                      highlightbackground=th["border"], highlightthickness=1, padx=self.px(6))
+        ck.pack(side="right", anchor="n", pady=self.px(2))
         ck.bind("<Button-1>", lambda e: self.done_item(it))
+        ck.bind("<Enter>", lambda e: ck.configure(fg=th["ok"], highlightbackground=th["ok"]))
+        ck.bind("<Leave>", lambda e: ck.configure(fg=sub, highlightbackground=th["border"]))
+        for wdg in widgets:
+            wdg.bind("<Button-1>", lambda e: self.open_item(it))
+            wdg.bind("<Enter>", lambda e: [w.configure(bg=hov) for w in widgets])
+            wdg.bind("<Leave>", lambda e: [w.configure(bg=card) for w in widgets])
 
     def run(self):
         self.b.running = True
