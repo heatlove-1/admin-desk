@@ -185,7 +185,56 @@ def greet_text(st, b):
 
 
 # ------------------------------------------------------------------ AD 창 앞으로
-def bring_ad(url):
+BROWSERS = {
+    "chrome": [r"%ProgramFiles%\Google\Chrome\Application\chrome.exe", r"%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe",
+               r"%LocalAppData%\Google\Chrome\Application\chrome.exe"],
+    "edge": [r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe", r"%ProgramFiles%\Microsoft\Edge\Application\msedge.exe"],
+    "whale": [r"%ProgramFiles%\Naver\Naver Whale\Application\whale.exe", r"%ProgramFiles(x86)%\Naver\Naver Whale\Application\whale.exe",
+              r"%LocalAppData%\Naver\Naver Whale\Application\whale.exe"],
+}
+APP_PATH = {"chrome": "chrome.exe", "edge": "msedge.exe", "whale": "whale.exe"}
+
+
+def find_browser(name):
+    for p in BROWSERS.get(name, []):
+        p = os.path.expandvars(p)
+        if os.path.isfile(p):
+            return p
+    if os.name == "nt":
+        try:
+            import winreg
+            for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+                try:
+                    with winreg.OpenKey(root, "Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\" + APP_PATH[name]) as k:
+                        v = winreg.QueryValue(k, None)
+                        if v and os.path.isfile(v.strip('"')):
+                            return v.strip('"')
+                except OSError:
+                    pass
+        except Exception:
+            pass
+    return None
+
+
+def open_url(url, prefer="chrome"):
+    """AD를 쓰던 브라우저(없으면 크롬 → 엣지 → 웨일 → 기본 브라우저)로 엽니다."""
+    order = [prefer] + [b for b in ("chrome", "edge", "whale") if b != prefer]
+    for b in order:
+        exe = find_browser(b) if b in BROWSERS else None
+        if exe:
+            try:
+                import subprocess
+                subprocess.Popen([exe, url])
+                return
+            except Exception as e:
+                _log("브라우저 열기 실패 %s: %s" % (b, e))
+    try:
+        webbrowser.open(url)
+    except Exception:
+        pass
+
+
+def bring_ad(url, prefer="chrome"):
     """열려 있는 AD 창을 앞으로 꺼냅니다. 못 찾으면 브라우저로 AD를 엽니다."""
     if os.name == "nt":
         try:
@@ -216,10 +265,7 @@ def bring_ad(url):
                 return True
         except Exception as e:
             _log("AD 창 찾기 실패: %s" % e)
-    try:
-        webbrowser.open(url or DEFAULT_URL)
-    except Exception:
-        pass
+    open_url(url or DEFAULT_URL, prefer)
     return False
 
 
@@ -546,12 +592,12 @@ class Avatar:
 
     def go(self, view):
         self.b.push({"type": "go", "view": view})
-        bring_ad(self.url())
+        bring_ad(self.url(), self.st.get("browser") or "chrome")
 
     def open_item(self, x):
         self.b.push({"type": "open", "id": x.get("id")})
         self.close_panel()
-        bring_ad(self.url())
+        bring_ad(self.url(), self.st.get("browser") or "chrome")
 
     def done_item(self, x):
         self.b.push({"type": "done", "id": x.get("id")})
@@ -568,7 +614,7 @@ class Avatar:
         self.b.push({"type": "paste", "text": text})
         self.close_panel()
         self.say("AD에서 정리해서 등록할게요.", 3, "note")
-        bring_ad(self.url())
+        bring_ad(self.url(), self.st.get("browser") or "chrome")
 
     def paste_clip(self):
         try:
@@ -606,7 +652,7 @@ class Avatar:
 
         def after():
             self.say("파일 %d개를 받았어요.\nAD에서 할 일을 골라 주세요." % len(items), 5, "ok")
-            bring_ad(self.url())
+            bring_ad(self.url(), self.st.get("browser") or "chrome")
         self.root.after(0, after)
 
     # ---------- 색
@@ -713,7 +759,7 @@ class Avatar:
         r2 = tk.Frame(body, bg=th["card"])
         r2.pack(fill="x", pady=(4, 0))
         for name, u in AI_SITES:
-            self._btn(r2, name, lambda u=u: webbrowser.open(u), th).pack(side="left", padx=(0, 4))
+            self._btn(r2, name, lambda u=u: open_url(u, self.st.get("browser") or "chrome"), th).pack(side="left", padx=(0, 4))
         tk.Label(r2, text="파일은 저한테 끌어 놓으세요", bg=th["card"], fg=th["sub"], font=(FONT, 8)).pack(side="right")
         ft = tk.Frame(body, bg=th["card"])
         ft.pack(fill="x", pady=(8, 0))
