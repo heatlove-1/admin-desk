@@ -334,7 +334,7 @@
         sub: "Admin Desk",
         tagline: "교육행정 업무 데스크 · 행정직·관리직용",
         version: "1.0",
-        build: "1207.1759",
+        build: "1207.1813",
         // 묶을 때 날짜·시각이 들어갑니다(새 버전이 적용됐는지 확인용)
         credit: "Made by SmartVibe",
         maker: "SmartVibe",
@@ -2118,8 +2118,20 @@
     if (c.overdue) setTimeout(() => setExpr("worry", 3e3), 8200);
   }
   function row(x, kind) {
-    const meta = [kind, x.date ? dateLabel(x.date) : "", x.time || "", x.place || ""].filter(Boolean).join(" · ");
-    return '<div class="av-row" data-id="' + esc(x.id) + '"><button class="chk" data-done title="완료">✓</button><div><b>' + esc(clip(x.title, 34)) + "</b><small>" + esc(meta) + "</small></div></div>";
+    const t2 = todayStr();
+    let left = "";
+    if (kind === "일정") left = x.time || "종일";
+    else if (x.date) {
+      const d = parseDate(x.date);
+      const n = d ? diffDays(d, /* @__PURE__ */ new Date()) : 0;
+      left = x.date < t2 ? "D+" + -n : n === 0 ? "오늘" : "D-" + n;
+    } else left = x.prio && x.prio !== "보통" ? x.prio : "—";
+    const meta = [kind === "일정" ? "" : x.date ? dateLabel(x.date) + (x.time ? " " + x.time : "") : "", x.place || ""].filter(Boolean).join(" · ");
+    return '<div class="av-row k-' + kind + '" data-id="' + esc(x.id) + '"><span class="av-when' + (x.date && x.date < t2 && kind !== "일정" ? " over" : "") + '">' + esc(left) + '</span><div class="av-txt"><b>' + esc(x.title) + "</b>" + (meta ? "<small>" + esc(meta) + "</small>" : "") + '</div><button class="chk" data-done title="완료">✓</button></div>';
+  }
+  function group(kind, icon, title, items, max = 6) {
+    if (!items.length) return "";
+    return '<section class="av-group g-' + kind + '"><div class="av-gh"><span>' + icon + " " + title + "</span><b>" + items.length + "</b></div>" + items.slice(0, max).map((x) => row(x, kind === "지남" ? state.deadlines.includes(x) ? "마감" : "업무" : kind)).join("") + (items.length > max ? '<div class="av-more">외 ' + (items.length - max) + "건</div>" : "") + "</section>";
   }
   function togglePanel() {
     if (panel) closePanel();
@@ -2139,11 +2151,13 @@
     panel = h(`<div class="av-panel">
     <div class="av-head"><img src="${src("wave")}" alt=""><div><b>${esc(avatarName())}</b><small>${esc(call())}의 오늘</small></div><button class="icon-btn" data-x>✕</button></div>
     <div class="av-body">
-      ${overdue.length ? '<div class="av-sec warn">기한 지남 ' + overdue.length + "</div>" + overdue.slice(0, 5).map((x) => row(x, state.deadlines.includes(x) ? "마감" : "업무")).join("") : ""}
-      <div class="av-sec">오늘 일정 ${c.todaySc.length}</div>${c.todaySc.map((x) => row(x, "일정")).join("") || '<p class="muted small">없음</p>'}
-      <div class="av-sec">오늘 마감 ${c.todayDl.length}</div>${c.todayDl.map((x) => row(x, "마감")).join("") || '<p class="muted small">없음</p>'}
-      ${c.soon.length ? '<div class="av-sec">3일 안 마감 ' + c.soon.length + "</div>" + c.soon.map((x) => row(x, "마감")).join("") : ""}
-      <div class="av-sec">할 일 ${c.tasks.length}</div>${c.tasks.slice(0, 6).map((x) => row(x, "업무")).join("") || '<p class="muted small">없음</p>'}
+      <div class="av-sum">${[["일정", c.todaySc.length, "📅"], ["마감", c.todayDl.length, "⏰"], ["3일 안", c.soon.length, "⌛"], ["할 일", c.tasks.length, "☑"], ["지남", overdue.length, "⚠"]].map(([l, n, i]) => '<span class="' + (l === "지남" && n ? "warn" : n ? "" : "zero") + '">' + i + " " + l + " <b>" + n + "</b></span>").join("")}</div>
+      ${group("지남", "⚠", "기한 지남", overdue, 5)}
+      ${group("일정", "📅", "오늘 일정", [...c.todaySc].sort((a, b) => (a.time || "99").localeCompare(b.time || "99")))}
+      ${group("마감", "⏰", "오늘 마감", c.todayDl)}
+      ${group("마감", "⌛", "3일 안 마감", c.soon)}
+      ${group("업무", "☑", "할 일", c.tasks)}
+      ${!overdue.length && !c.todaySc.length && !c.todayDl.length && !c.soon.length && !c.tasks.length ? '<p class="av-empty">오늘은 챙길 일이 없어요 👍</p>' : ""}
       <textarea class="inp av-in" rows="2" placeholder="여기에 공문·메시지를 붙여 넣으면 마감/일정/업무로 정리해요 (Ctrl+Enter)"></textarea>
       <div class="av-btns">
         <button class="btn sm" data-go="gongmun">📄 공문 작성</button><button class="btn sm" data-go="files">🧰 파일 도구</button>

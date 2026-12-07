@@ -474,3 +474,26 @@ body.phone .item-side { width: 100%; justify-content: flex-end }
 .hrow2 span { width: 150px; color: var(--sub) }
 .hol-n { display: block; font-size: .66em; color: var(--danger); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 @media (max-width: 1000px) { .cl-grid { grid-template-columns: 1fr } .rn-opts { grid-template-columns: 1fr 1fr } .rn-row { grid-template-columns: 1fr; } .rn-arrow { display: none } }
+/* 비서 패널: 종류별로 묶어 보기 */
+.av-sum { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0 4px }
+.av-sum span { font-size: .76em; padding: 3px 8px; border-radius: 20px; background: var(--soft); color: var(--fg) }
+.av-sum span.zero { opacity: .45 }
+.av-sum span.warn { background: color-mix(in srgb, var(--danger) 15%, var(--card)); color: var(--danger) }
+.av-group { margin-top: 10px; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; --gc: var(--accent) }
+.av-group.g-마감 { --gc: var(--danger) }
+.av-group.g-업무 { --gc: var(--ok) }
+.av-group.g-지남 { --gc: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, var(--border)) }
+.av-gh { display: flex; justify-content: space-between; align-items: center; padding: 6px 10px; font-size: .8em; font-weight: 800; color: var(--gc); background: color-mix(in srgb, var(--gc) 10%, var(--card)); border-bottom: 1px solid var(--border) }
+.av-gh b { background: var(--gc); color: #fff; border-radius: 10px; padding: 0 8px; font-size: .95em }
+.av-row { display: grid; grid-template-columns: 48px minmax(0, 1fr) 26px; gap: 8px; align-items: center; padding: 7px 10px; border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent) }
+.av-row:last-child { border-bottom: none }
+.av-row:hover { background: var(--soft) }
+.av-when { font-size: .74em; font-weight: 800; text-align: center; padding: 3px 0; border-radius: 7px; background: color-mix(in srgb, var(--gc) 12%, var(--card)); color: var(--gc); white-space: nowrap }
+.av-when.over { background: var(--danger); color: #fff }
+.av-txt { display: flex; flex-direction: column; min-width: 0 }
+.av-txt b { font-size: .88em; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden }
+.av-txt small { color: var(--sub); font-size: .74em }
+.av-row .chk { margin: 0; color: var(--sub); font-size: .78em }
+.av-row .chk:hover { background: var(--ok); border-color: var(--ok); color: #fff }
+.av-more { font-size: .74em; color: var(--sub); text-align: center; padding: 4px }
+.av-empty { text-align: center; color: var(--sub); padding: 16px 0 }
