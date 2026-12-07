@@ -347,7 +347,7 @@
         sub: "Admin Desk",
         tagline: "교육행정 업무 데스크 · 행정직·관리직용",
         version: "1.0",
-        build: "1207.2208",
+        build: "1208.0031",
         // 묶을 때 날짜·시각이 들어갑니다(새 버전이 적용됐는지 확인용)
         credit: "Made by SmartVibe",
         maker: "SmartVibe",
@@ -5700,6 +5700,35 @@ ${MASK_NOTE}`;
     s.profileAt = p.at || s.profileAt || "";
     if (p.set) s.onboarded = true;
   }
+  var SHARED_KEYS = ["theme", "model", "fallbackModel", "modelList", "notify", "preAlertMin", "extraHolidays", "maskPersonal", "compressTargetMB", "aiLinks", "shareAiKey"];
+  function localPrefs() {
+    const s = state.settings, o = {};
+    for (const k of SHARED_KEYS) if (s[k] !== void 0) o[k] = s[k];
+    if (s.shareAiKey && s.geminiKey) o.geminiKey = s.geminiKey;
+    return o;
+  }
+  function mergePrefs(local, base2, remote) {
+    if (!remote) return local;
+    if (!base2) return { ...local, ...remote };
+    const out = {};
+    const keys = /* @__PURE__ */ new Set([...Object.keys(local), ...Object.keys(remote), ...Object.keys(base2)]);
+    for (const k of keys) {
+      const l = local[k], b = base2[k], r = remote[k];
+      const v = same(l, b) ? r : same(r, b) ? l : l;
+      if (v !== void 0) out[k] = v;
+    }
+    if (!out.shareAiKey) delete out.geminiKey;
+    return out;
+  }
+  function applyPrefs(p) {
+    const s = state.settings;
+    for (const k of SHARED_KEYS) if (p[k] !== void 0) s[k] = p[k];
+    if (p.shareAiKey && p.geminiKey) s.geminiKey = p.geminiKey;
+    try {
+      applyTheme();
+    } catch (e) {
+    }
+  }
   var busy2 = false;
   var lastAt = 0;
   var listeners3 = /* @__PURE__ */ new Set();
@@ -5840,12 +5869,15 @@ function out(o) {
     try {
       await flush();
       const base2 = await kvGet("syncBase");
+      const basePrefs = await kvGet("syncBasePrefs");
       let remote = await call2({ action: "get" });
       for (let tries = 0; tries < 4; tries++) {
         const merged = merge3(pick(), base2, remote.data);
         const prof = pickProfile(localProfile(), (remote.data || {}).profile);
-        const changedRemote = !same(merged, Object.fromEntries(SYNC_KEYS.map((k) => [k, (remote.data || {})[k] || []]))) || !same(prof, (remote.data || {}).profile);
+        const prefs = mergePrefs(localPrefs(), basePrefs, (remote.data || {}).prefs);
+        const changedRemote = !same(merged, Object.fromEntries(SYNC_KEYS.map((k) => [k, (remote.data || {})[k] || []]))) || !same(prof, (remote.data || {}).profile) || !same(prefs, (remote.data || {}).prefs);
         merged.profile = prof;
+        merged.prefs = prefs;
         let rev = remote.rev;
         if (changedRemote || !remote.data) {
           const put = await call2({ action: "put", baseRev: remote.rev, data: merged });
@@ -5856,10 +5888,14 @@ function out(o) {
           rev = put.rev;
         }
         const profChanged = !same(prof, localProfile());
-        const changedLocal = !same(Object.fromEntries(SYNC_KEYS.map((k) => [k, merged[k]])), pick()) || profChanged;
+        const prefsChanged = !same(prefs, localPrefs());
+        const changedLocal = !same(Object.fromEntries(SYNC_KEYS.map((k) => [k, merged[k]])), pick()) || profChanged || prefsChanged;
         for (const k of SYNC_KEYS) state[k] = merged[k];
         if (profChanged) applyProfile(prof);
+        if (prefsChanged) applyPrefs(prefs);
         delete merged.profile;
+        delete merged.prefs;
+        await kvSet("syncBasePrefs", prefs);
         await kvSet("syncBase", merged);
         state.settings.syncRev = rev;
         state.settings.lastSync = nowStamp();
@@ -5930,6 +5966,7 @@ function out(o) {
     state.settings.syncUrl = info.u;
     state.settings.syncKey = info.k;
     await kvSet("syncBase", null);
+    await kvSet("syncBasePrefs", null);
     save("settings");
     await syncNow();
     return true;
@@ -6152,17 +6189,24 @@ function out(o) {
       return;
     }
     if (isConnected()) {
-      box.innerHTML = "<p>🟢 <b>연결됨</b> · 마지막 동기화 <span data-last>" + esc(s.lastSync || "-") + '</span></p><p class="muted small">고친 뒤 20초 안에, 켤 때, 5분마다 자동으로 맞춥니다. 메모 사진은 기기마다 따로 보관됩니다.</p><div class="row gap wrap"><button class="btn primary" data-now>지금 동기화</button><button class="btn" data-qr>📱 폰 연결 QR</button><button class="btn ghost" data-off>연결 끊기</button></div>';
+      box.innerHTML = "<p>🟢 <b>연결됨</b> · 마지막 동기화 <span data-last>" + esc(s.lastSync || "-") + '</span></p><p class="muted small">고친 뒤 20초 안에, 켤 때, 5분마다 자동으로 맞춥니다. 다른 브라우저(엣지·웨일)나 폰도 [연결 QR]의 링크를 한 번 열면 같아집니다.</p><p class="small">같이 맞추는 것: 할 일·메모 등 자료, 이름, <b>테마·AI 모델·알림·추가 휴일</b><br><span class="muted">기기마다 따로: 글자 크기, 화면 비서 켜기·위치, 메모 사진</span></p><label class="row gap small"><input type="checkbox" data-sharekey ' + (s.shareAiKey ? "checked" : "") + '> Gemini 키도 함께 맞추기 <span class="muted">(내 구글 드라이브 파일에 저장됨 · 드라이브 공유에 주의)</span></label><div class="row gap wrap"><button class="btn primary" data-now>지금 동기화</button><button class="btn" data-qr>📱 연결 QR·링크</button><button class="btn ghost" data-off>연결 끊기</button></div>';
       $("[data-now]", box).onclick = async () => {
         await syncNow();
         drawSync(page);
       };
       $("[data-qr]", box).onclick = () => showConnectQR();
+      $("[data-sharekey]", box).onchange = (e) => {
+        s.shareAiKey = e.target.checked;
+        save("settings");
+        toast(s.shareAiKey ? "다음 동기화부터 다른 기기에도 Gemini 키가 들어가요." : "이제 Gemini 키는 기기마다 따로예요.", 4e3);
+        syncNow({ silent: true });
+      };
       $("[data-off]", box).onclick = async () => {
         if (!await confirmBox("이 기기의 동기화 연결을 끊을까요? (자료는 이 기기와 구글 드라이브에 그대로 남습니다)", "끊기")) return;
         s.syncUrl = "";
         s.lastSync = "";
         await kvSet("syncBase", null);
+        await kvSet("syncBasePrefs", null);
         save("settings");
         drawSync(page);
       };
@@ -6193,6 +6237,7 @@ function out(o) {
         await testConnection(url, s.syncKey);
         s.syncUrl = url;
         await kvSet("syncBase", null);
+        await kvSet("syncBasePrefs", null);
         save("settings");
         await syncNow();
         drawSync(page);
