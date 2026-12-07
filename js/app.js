@@ -105,9 +105,15 @@ function globalDrop() {
   window.addEventListener('dragleave', () => { dc = Math.max(0, dc - 1); if (!dc) ov.classList.remove('on') })
   window.addEventListener('dragover', e => e.preventDefault())
   window.addEventListener('drop', e => {
-    e.preventDefault(); dc = 0; ov.classList.remove('on')
+    dc = 0; ov.classList.remove('on')
     const fs = Array.from(e.dataTransfer.files || [])
-    if (fs.length) openFileActions(fs)
+    if (fs.length) { e.preventDefault(); openFileActions(fs); return }
+    // 글을 끌어 놓은 경우: 입력 칸이면 브라우저가 그대로 넣게 두고, 빈 화면이면 자동 분류 창을 엽니다.
+    const t = e.target
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return
+    e.preventDefault()
+    const txt = e.dataTransfer.getData('text/plain')
+    if (txt && txt.trim().length > 2 && !document.querySelector('.modal-back')) pasteClassify(txt)
   })
   document.addEventListener('paste', e => {
     const t = e.target
