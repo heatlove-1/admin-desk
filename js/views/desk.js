@@ -106,50 +106,88 @@ export function editItem(kind, it, preset) {
   })
 }
 
-// ---------------- 붙여넣기 자동 분류 ----------------
-export async function pasteClassify(text) {
-  text = String(text || '').trim()
-  if (!text) return
-  const r = analyze(text)
-  const body = h(`<div class="form"><p class="muted small">자동으로 읽은 결과입니다. 맞게 고친 뒤 [등록]을 누르세요.${hasKey() ? ' [AI로 다시 읽기]는 여러 건을 한 번에 나눠 줍니다.' : ''}</p></div>`)
-  const res = await openModal({
-    title: '붙여넣은 글 등록', body,
-    buttons: [{ label: '취소', value: null }].concat(hasKey() ? [{ label: '✨ AI로 다시 읽기', value: 'ai' }] : []).concat([{ label: '편집해서 등록', kind: 'primary', value: 'go' }]),
-    onOpen: b => {
-      b.appendChild(h('<div class="kv"><span>종류</span><b>' + esc(r.kind) + '</b><span>제목</span><b>' + esc(r.title) + '</b><span>날짜</span><b>' + esc(r.date ? dateLabel(r.date) : '없음') + ' ' + esc(r.time) + '</b><span>장소</span><b>' + esc(r.place || '-') + '</b><span>중요도</span><b>' + esc(r.prio) + '</b></div>'))
-    }
-  })
-  if (res === 'go') editItem(r.kind, null, r)
-  if (res === 'ai') aiClassify(text)
-}
+// ---------------- 붙여넣기 → (AI) 정리 → 등록 ----------------
+// 창을 바로 열어 규칙으로 읽은 결과를 먼저 보여 주고, Gemini 키가 있으면 AI가 여러 건으로 나눠 다시 채웁니다.
 const AI_SCHEMA = {
   type: 'OBJECT', properties: {
     items: {
       type: 'ARRAY', items: {
         type: 'OBJECT', properties: {
           kind: { type: 'STRING', enum: ['마감', '일정', '업무', '메모'] }, title: { type: 'STRING' }, date: { type: 'STRING' }, end_date: { type: 'STRING' },
-          time: { type: 'STRING' }, place: { type: 'STRING' }, prio: { type: 'STRING', enum: PRIOS }, note: { type: 'STRING' }
+          time: { type: 'STRING' }, place: { type: 'STRING' }, prio: { type: 'STRING', enum: PRIOS }
         }, required: ['kind', 'title']
       }
     }
   }, required: ['items']
 }
-async function aiClassify(text) {
-  const table = {}
-  toast('AI가 읽는 중…', 3000)
-  try {
-    const sys = '너는 학교·교육청 업무 비서다. 붙여넣은 공문·메시지에서 사용자가 챙겨야 할 마감(제출·회신 기한), 일정(회의·행사·출장), 업무(할 일)를 뽑는다. ' +
-      '오늘은 ' + todayStr() + '이다. 날짜는 YYYY-MM-DD, 시간은 HH:MM(24시간). 문서번호 속 날짜(관련: …(2026. 9. 1.))는 기한이 아니다. 제목은 20자 안팎의 명사형. 날짜 없는 일은 업무로. 없는 값은 빈 문자열.'
-    const r = await generate({ system: sys, contents: [{ role: 'user', parts: [textPart(maskKeep(text, table))] }], json: true, schema: AI_SCHEMA, temperature: 0.1 })
-    const items = (JSON.parse(r.text).items || []).map(x => ({ ...x, title: unmask(x.title, table), place: unmask(x.place || '', table) }))
-    if (!items.length) return toast('뽑을 항목이 없습니다.')
-    const body = h('<div class="ai-list"></div>')
-    items.forEach((x, i) => body.appendChild(h('<label class="frow"><input type="checkbox" checked data-i="' + i + '"><span class="ftag">' + esc(x.kind) + '</span><span class="fname">' + esc(x.title) + '</span><span class="fsize">' + esc([x.date && dateLabel(x.date), x.time, x.place].filter(Boolean).join(' ')) + '</span></label>')))
-    const ok = await openModal({ title: 'AI가 찾은 항목 ' + items.length + '건', body, wide: true, buttons: [{ label: '취소', value: null }, { label: '골라서 등록', kind: 'primary', onClick: b => $$('[data-i]', b).filter(c => c.checked).map(c => +c.dataset.i) }] })
-    if (!ok) return
-    for (const i of ok) { const x = items[i]; addItem(x.kind, { title: x.title, date: x.date || '', end_date: x.end_date || '', time: x.time || (x.kind === '마감' && x.date ? '18:00' : ''), place: x.place || '', prio: x.prio || '보통', body: text }) }
-    toast(ok.length + '건 등록했습니다.')
-  } catch (e) { toast(e.message, 5000) }
+const AI_SYS = () => '너는 교육청·학교 행정 업무 비서다. 붙여넣은 공문·메신저 글에서 사용자가 챙겨야 할 것을 뽑는다. ' +
+  '마감: 제출·회신·보고 기한이 있는 일. 일정: 회의·행사·출장·연수처럼 그 시각에 가야 하는 일. 업무: 날짜 없는 할 일이나 준비할 일. 메모: 나머지 참고 내용. ' +
+  '오늘은 ' + todayStr() + '(' + '일월화수목금토'[new Date().getDay()] + ')이다. 날짜는 YYYY-MM-DD, 시간은 HH:MM(24시간). 연도가 없으면 가장 가까운 앞날로 본다. ' +
+  "'관련: 부서-1234(2026. 9. 1.)' 같은 문서번호 속 날짜는 기한이 아니다. 제목은 25자 안팎의 명사형(예: 2027 운영계획 제출). " +
+  '한 글에 할 일이 여러 개면 나눈다. 마감에 시간이 없으면 18:00. 없는 값은 빈 문자열. 긴급·필수·즉시 같은 말이 있으면 prio를 긴급/높음으로.'
+
+function rowEl(r) {
+  const el = h(`<div class="pc-row"><input type="checkbox" class="pc-on" checked>
+    <select class="inp sm pc-k">${['마감', '일정', '업무', '메모'].map(k => '<option' + (k === r.kind ? ' selected' : '') + '>' + k + '</option>').join('')}</select>
+    <input class="inp sm pc-t" placeholder="제목"><input type="date" class="inp sm pc-d"><select class="inp sm pc-tm">${timeOpts(r.time || '')}</select>
+    <input class="inp sm pc-p" placeholder="장소"><select class="inp sm pc-pr">${prioOpts(r.prio || '보통')}</select></div>`)
+  $('.pc-t', el).value = r.title || ''
+  $('.pc-d', el).value = r.date || ''
+  $('.pc-p', el).value = r.place || ''
+  if (r.time && !TIMES.includes(r.time)) $('.pc-tm', el).appendChild(h('<option selected value="' + esc(r.time) + '">' + esc(r.time) + '</option>'))
+  el._end = r.end_date || ''
+  return el
+}
+export async function pasteClassify(text) {
+  text = String(text || '').trim()
+  if (!text) return
+  const local = analyze(text)
+  const useAI = hasKey()
+  let touched = false
+  const body = h(`<div class="pc">
+    <div class="pc-status muted small" data-st>${useAI ? '✨ AI가 정리하는 중… (규칙으로 먼저 읽은 결과입니다)' : '규칙으로 읽은 결과입니다. 고친 뒤 [등록]을 누르세요.'}</div>
+    <div class="pc-list" data-list></div>
+    <div class="row gap"><button class="btn sm" data-add>＋ 줄 추가</button><span class="grow"></span><button class="btn sm" data-ai hidden>AI 결과로 바꾸기</button></div>
+    <details class="small"><summary>붙여넣은 글 보기</summary><pre class="pre scroll small">${esc(text)}</pre></details>
+    ${useAI ? '' : '<p class="muted small">💡 [설정 → AI]에 Gemini API 키를 넣으면 붙여 넣자마자 AI가 여러 건으로 나눠 정리해 줍니다.</p>'}
+  </div>`)
+  const list = $('[data-list]', body)
+  const fill = rows => { list.innerHTML = ''; rows.forEach(r => list.appendChild(rowEl(r))); touched = false }
+  fill([local])
+  list.addEventListener('input', () => { touched = true })
+  $('[data-add]', body).onclick = () => { list.appendChild(rowEl({ kind: '업무', title: '' })); touched = true }
+  const result = openModal({
+    title: '📥 붙여넣은 글 등록', body, wide: true,
+    buttons: [{ label: '취소', value: null }, {
+      label: '등록', kind: 'primary', onClick: b => {
+        const rows = $$('.pc-row', b).filter(r => $('.pc-on', r).checked).map(r => ({
+          kind: $('.pc-k', r).value, title: $('.pc-t', r).value.trim(), date: $('.pc-d', r).value, time: $('.pc-tm', r).value,
+          place: $('.pc-p', r).value.trim(), prio: $('.pc-pr', r).value, end_date: r._end
+        })).filter(r => r.title)
+        if (!rows.length) { toast('등록할 항목을 골라 주세요.'); return false }
+        return rows
+      }
+    }]
+  })
+  if (useAI) {
+    const table = {}
+    const st = $('[data-st]', body)
+    generate({ system: AI_SYS(), contents: [{ role: 'user', parts: [textPart(maskKeep(text, table))] }], json: true, schema: AI_SCHEMA, temperature: 0.1, maxTokens: 2048 })
+      .then(r => {
+        let items = []
+        try { items = (JSON.parse(r.text).items || []) } catch (e) { items = [] }
+        items = items.filter(x => x && x.title).map(x => ({ ...x, title: unmask(x.title, table), place: unmask(x.place || '', table), date: /^\d{4}-\d{2}-\d{2}$/.test(x.date || '') ? x.date : '', time: /^\d{2}:\d{2}$/.test(x.time || '') ? x.time : '' }))
+        if (!body.isConnected) return
+        if (!items.length) { st.textContent = 'AI가 뽑을 항목을 찾지 못해 규칙으로 읽은 결과를 그대로 둡니다.'; return }
+        const apply = () => { fill(items); st.textContent = '✨ AI가 ' + items.length + '건으로 정리했습니다. 확인 후 [등록]을 누르세요.'; $('[data-ai]', body).hidden = true }
+        if (touched) { st.textContent = '✨ AI 결과(' + items.length + '건)가 왔습니다. 고치던 내용을 바꾸려면 [AI 결과로 바꾸기]를 누르세요.'; const btn = $('[data-ai]', body); btn.hidden = false; btn.onclick = apply } else apply()
+      })
+      .catch(e => { if (body.isConnected) st.textContent = 'AI 정리 실패: ' + e.message + ' — 규칙으로 읽은 결과로 등록할 수 있습니다.' })
+  }
+  const rows = await result
+  if (!rows) return
+  for (const r of rows) addItem(r.kind, { ...r, time: r.time || (r.kind === '마감' && r.date ? '18:00' : ''), body: text })
+  toast(rows.length + '건 등록했습니다: ' + rows.map(r => r.kind).join('·'))
 }
 
 // ---------------- 홈 ----------------
