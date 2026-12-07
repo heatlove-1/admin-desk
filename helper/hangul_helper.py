@@ -1,15 +1,16 @@
 # -*- coding: utf-8 -*-
 """
-한글 도우미 (AD · Admin Desk용)  ·  Windows + 한컴오피스 한글 + pywin32
+AD 도우미 (AD · Admin Desk용)  ·  Windows + pywin32 (+ 한컴오피스 한글)
 ---------------------------------------------------------------------------
+· 바탕화면 비서: 데스크앱처럼 테두리 없이 다른 프로그램 위에 늘 떠 있습니다(desk_avatar.py).
 웹앱(GitHub Pages)에서 한글 파일을 다룰 때, 브라우저가 할 수 없는 일을 내 PC의 한글이 대신 합니다.
   · HWP/HWPX → PDF 변환
   · HWP ↔ HWPX 변환 (HWP 파일 용량 줄이기에 사용)
   · 여러 한글 파일을 한글로 합치기 (쪽 나눔으로 이어 붙임) → HWP / HWPX / PDF
   · 한글 파일의 글 뽑기 (AI 공문 작성 참고 자료용)
 
-설치 : python -m pip install pywin32
-실행 : python hangul_helper.py          (창을 닫으면 꺼집니다)
+설치 : python -m pip install pywin32 pillow windnd
+실행 : python hangul_helper.py          (창을 닫으면 꺼집니다)   · 비서 없이: --no-avatar
 주소 : http://127.0.0.1:8765   (내 PC 안에서만 열립니다. 바깥에서는 접속할 수 없습니다)
 
 ※ 허용한 웹 주소(ALLOWED_ORIGINS)에서 온 요청만 받습니다. 웹앱 주소가 다르면 아래 목록에 넣으세요.
@@ -27,7 +28,7 @@ import urllib.parse
 import uuid
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-VERSION = "1.1"
+VERSION = "1.2"
 PORT = 8765
 ALLOWED_ORIGINS = [
     "https://heatlove-1.github.io",
@@ -45,6 +46,7 @@ FROZEN = getattr(sys, "frozen", False)          # exe 로 실행 중인지
 LOG_FILE = os.path.join(tempfile.gettempdir(), "AD_hangul_helper.log")
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUN_NAME = "AD_HangulHelper"
+BRIDGE = None         # 바탕화면 비서와 주고받는 상자(desk_avatar.Bridge)
 
 
 def log(msg):
@@ -341,8 +343,32 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 ok = False
             self._json(200, {"ok": True, "version": VERSION, "pywin32": ok, "os": os.name,
-                             "autostart": autostart_get() if os.name == "nt" else False, "exe": FROZEN})
+                             "autostart": autostart_get() if os.name == "nt" else False, "exe": FROZEN,
+                             "avatar": BRIDGE.status() if BRIDGE else None})
             return
+        if self.path.startswith("/avatar/"):
+            if not BRIDGE:
+                self._json(404, {"error": "바탕화면 비서가 꺼져 있습니다"})
+                return
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            if self.path.startswith("/avatar/inbox"):
+                self._json(200, {"cmds": BRIDGE.take(), "avatar": BRIDGE.status()})
+                return
+            if self.path.startswith("/avatar/file"):
+                f = BRIDGE.file((q.get("id") or [""])[0])
+                if not f or not os.path.isfile(f[0]):
+                    self._json(404, {"error": "파일을 찾지 못했습니다"})
+                    return
+                self._file(f[0])
+                return
+            if self.path.startswith("/avatar/show"):
+                BRIDGE.show((q.get("on") or ["1"])[0] == "1")
+                self._json(200, {"ok": True})
+                return
+            if self.path.startswith("/avatar/say"):
+                BRIDGE.say((q.get("text") or [""])[0][:300], 6)
+                self._json(200, {"ok": True})
+                return
         if self.path.startswith("/autostart"):
             on = "on=1" in self.path
             try:
@@ -388,6 +414,11 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, {"id": fid})
                 return
             data = self._body_json()
+            if self.path.startswith("/avatar/state"):
+                if BRIDGE:
+                    BRIDGE.set_state(data)
+                self._json(200, {"ok": True, "avatar": BRIDGE.status() if BRIDGE else None})
+                return
             if self.path.startswith("/convert"):
                 to = data.get("to")
                 if to not in ("pdf", "hwpx", "hwp"):
@@ -422,40 +453,85 @@ class Handler(BaseHTTPRequestHandler):
             self._json(500, {"error": str(e)})
 
 
+def _local_get(path):
+    try:
+        import urllib.request
+        with urllib.request.urlopen("http://127.0.0.1:%d%s" % (PORT, path), timeout=2) as r:
+            return json.loads(r.read().decode("utf-8") or "{}")
+    except Exception:
+        return None
+
+
 def main():
-    global PORT
+    global PORT, BRIDGE
     for a in sys.argv[1:]:
         if a.isdigit():
             PORT = int(a)
     os.makedirs(WORK, exist_ok=True)
     if os.name != "nt":
         log("※ Windows 가 아니라 한글을 쓸 수 없습니다. 연결 확인만 됩니다.")
-    try:
-        srv = HTTPServer(("127.0.0.1", PORT), Handler)   # 내 PC 안에서만 받습니다
-    except OSError:
-        log("이미 켜져 있습니다(포트 %d 사용 중)." % PORT)
+    srv = None
+    for attempt in range(2):
+        try:
+            srv = HTTPServer(("127.0.0.1", PORT), Handler)   # 내 PC 안에서만 받습니다
+            break
+        except OSError:
+            if attempt:
+                break
+            # 이미 켜져 있음: 같은 버전이면 숨긴 비서만 다시 부르고 끝, 예전 버전이면 끄고 새로 켭니다.
+            old = _local_get("/ping")
+            if old and old.get("version") == VERSION and old.get("avatar"):
+                _local_get("/avatar/show?on=1")
+                log("이미 켜져 있어 비서만 다시 불렀습니다.")
+                return
+            log("예전 도우미(%s)를 끄고 새로 켭니다." % (old or {}).get("version"))
+            _local_get("/quit")
+            time.sleep(2)
+    if srv is None:
         if FROZEN and "--quiet" not in sys.argv:
-            msgbox("한글 도우미가 이미 켜져 있습니다.")
+            msgbox("AD 도우미를 켜지 못했습니다. 컴퓨터를 다시 켠 뒤 실행해 주세요.")
         return
-    log("한글 도우미 %s 켜짐 → http://127.0.0.1:%d  (끄려면 이 창을 닫으세요)" % (VERSION, PORT))
+    log("AD 도우미 %s 켜짐 → http://127.0.0.1:%d" % (VERSION, PORT))
     log("허용한 웹 주소: " + ", ".join(ALLOWED_ORIGINS))
-    # 처음 실행(exe)이면 자동 실행 여부를 한 번 묻습니다.
-    if FROZEN and os.name == "nt" and "--quiet" not in sys.argv:
+    # 처음 실행(exe)이면 묻지 않고 '컴퓨터 켤 때 자동 실행'을 켭니다(비서 오른쪽 클릭 메뉴에서 끌 수 있음).
+    first = False
+    if FROZEN and os.name == "nt":
         flag = os.path.join(os.environ.get("APPDATA", tempfile.gettempdir()), "AD_hangul_helper_asked")
         if not os.path.exists(flag):
+            first = True
             try:
                 open(flag, "w").close()
             except Exception:
                 pass
-            if msgbox("한글 도우미가 켜졌습니다.\n\n컴퓨터를 켤 때 자동으로 같이 켤까요?\n(나중에 AD의 [파일 도구]에서 바꿀 수 있습니다)", yesno=True):
-                try:
-                    autostart_set(True)
-                except Exception as e:
-                    log("자동 실행 설정 실패: %s" % e)
-        else:
-            msgbox("한글 도우미가 켜졌습니다.\n화면에는 창이 없고, 뒤에서 일합니다.\n끄려면 AD의 [파일 도구 → 도우미 끄기]를 누르세요.")
+            try:
+                autostart_set(True)
+            except Exception as e:
+                log("자동 실행 설정 실패: %s" % e)
+        elif autostart_get():
+            try:
+                autostart_set(True)     # exe를 옮겼으면 새 위치로 고쳐 둠
+            except Exception:
+                pass
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
     try:
-        srv.serve_forever()
+        want = "--no-avatar" not in sys.argv and (os.name == "nt" or "--avatar" in sys.argv)
+        if want:
+            try:
+                import desk_avatar
+                BRIDGE = desk_avatar.Bridge()
+                BRIDGE.first_run = first
+                if os.name == "nt":
+                    BRIDGE.autostart = (autostart_get, autostart_set)
+                log("바탕화면 비서를 띄웁니다.")
+                desk_avatar.run(BRIDGE, log)          # 비서를 끄면 여기서 돌아옵니다
+                log("바탕화면 비서가 꺼졌습니다. 도우미는 계속 일합니다.")
+            except Exception as e:
+                log("바탕화면 비서를 띄우지 못했습니다: %s\n%s" % (e, traceback.format_exc()))
+                if BRIDGE:
+                    BRIDGE.running = False
+        while th.is_alive():
+            th.join(1)
     except KeyboardInterrupt:
         pass
     finally:

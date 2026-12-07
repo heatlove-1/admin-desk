@@ -1,32 +1,38 @@
-# 한글 도우미(exe)를 GitHub의 윈도우 PC에서 자동으로 만들어 '릴리스'에 올립니다.
+# AD 도우미(바탕화면 비서 + 한글 변환) exe를 GitHub의 윈도우 PC에서 자동으로 만들어 '릴리스'에 올립니다.
 # helper 폴더가 바뀌어 올라오면 저절로 돌고, Actions 탭에서 [Run workflow]로 직접 돌릴 수도 있습니다.
 name: 한글 도우미 exe 만들기
 on:
   push:
-    paths: ['helper/**', '.github/workflows/build-helper.yml']
+    paths: ['helper/**', 'assets/avatar/**', '.github/workflows/build-helper.yml']
   workflow_dispatch:
 permissions:
   contents: write
 jobs:
   build:
     runs-on: windows-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - name: 설치
-        run: python -m pip install --upgrade pip pywin32 pyinstaller
+        run: python -m pip install --upgrade pip pywin32 pillow windnd pyinstaller
+      - name: 비서 화면 시험
+        if: hashFiles('helper/desk_avatar.py') != ''
+        timeout-minutes: 3
+        run: python helper/desk_avatar.py --selftest
       - name: exe 만들기
-        run: pyinstaller --onefile --noconsole --name AD-Hangul-Helper --hidden-import win32timezone helper/hangul_helper.py
+        run: pyinstaller --onefile --noconsole --name AD-Hangul-Helper --hidden-import win32timezone --hidden-import windnd --add-data "assets/avatar;avatar" --paths helper helper/hangul_helper.py
       - name: 릴리스에 올리기
         uses: softprops/action-gh-release@v2
         with:
           tag_name: helper-v${{ github.run_number }}
-          name: AD 한글 도우미 v${{ github.run_number }}
+          name: AD 도우미 v${{ github.run_number }}
           body: |
-            AD · Admin Desk 한글 도우미 (Windows + 한컴오피스 한글)
+            AD · Admin Desk 도우미 (Windows) — 📌 바탕화면 비서 + 한글 변환
             AD-Hangul-Helper.exe 를 받아 더블클릭하세요. 처음 실행할 때 '컴퓨터 켤 때 자동 실행'을 물어봅니다.
             Windows가 'PC 보호' 화면을 띄우면 [추가 정보] → [실행]을 누르세요.
+            비서를 오른쪽 클릭하면 숨기기·위치 초기화·끄기가 있습니다.
           files: dist/AD-Hangul-Helper.exe
           make_latest: true
