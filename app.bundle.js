@@ -347,7 +347,7 @@
         sub: "Admin Desk",
         tagline: "교육행정 업무 데스크 · 행정직·관리직용",
         version: "1.0",
-        build: "1207.1921",
+        build: "1207.2029",
         // 묶을 때 날짜·시각이 들어갑니다(새 버전이 적용됐는지 확인용)
         credit: "Made by SmartVibe",
         maker: "SmartVibe",
@@ -595,7 +595,7 @@
         theme: "light",
         fontSize: 15,
         avatarOn: true,
-        avatarPopAuto: true,
+        avatarPip: false,
         avatarChar: "m",
         avatarName: "",
         userName: "",
@@ -616,10 +616,7 @@
         compressTargetMB: 10,
         aiLinks: true
       };
-      if (/Android|iPhone|Mobile/i.test(navigator.userAgent || "")) {
-        DEFAULT_SETTINGS.avatarOn = false;
-        DEFAULT_SETTINGS.avatarPopAuto = false;
-      }
+      if (/Android|iPhone|Mobile/i.test(navigator.userAgent || "")) DEFAULT_SETTINGS.avatarOn = false;
       state = {
         deadlines: [],
         schedules: [],
@@ -1229,8 +1226,8 @@
     if (!r.ok) throw await err(r);
     return (await r.json()).text || "";
   }
-  async function setAutostart(on) {
-    const r = await fetch(base() + "/autostart?on=" + (on ? 1 : 0));
+  async function setAutostart(on2) {
+    const r = await fetch(base() + "/autostart?on=" + (on2 ? 1 : 0));
     if (!r.ok) throw await err(r);
     cache.at = 0;
     return (await r.json()).autostart;
@@ -1242,16 +1239,39 @@
     }
     cache = { at: 0, info: null };
   }
-  var HELPER_HELP = `※ 꼭 켜야 하는 건 아닙니다. HWPX 파일 줄이기·합치기, PDF·이미지 합치기는 도우미 없이 됩니다.
+  var HELPER_HELP = `AD 도우미 = 📌 바탕화면 비서(데스크앱처럼 늘 떠 있음) + 한글 변환.
+※ 한글 변환만 놓고 보면 꼭 켜야 하는 건 아닙니다. HWPX 파일 줄이기·합치기, PDF·이미지 합치기는 도우미 없이 됩니다.
 한글 도우미가 필요한 경우: HWP 파일 줄이기 · 한글 → PDF 변환 · HWP 파일 합치기 · 양식이 다른 HWPX 합치기
 (한글에서 [다른 이름으로 저장 → HWPX]로 저장해 쓰면 HWP도 도우미 없이 처리됩니다.)
 
 켜는 방법(윈도우 + 한컴오피스 한글 PC)
-1) [⬇ 한글 도우미 받기]로 AD-Hangul-Helper.exe 를 받아 더블클릭합니다. (설치 과정 없음)
+1) [⬇ 도우미 받기]로 AD-Hangul-Helper.exe 를 받아 더블클릭합니다. (설치 과정 없음)
 2) Windows가 'PC 보호' 화면을 띄우면 [추가 정보] → [실행]을 누릅니다.
 3) 처음 켤 때 '컴퓨터 켤 때 자동으로 같이 켤까요?'에 [예]를 누르면 다음부터 신경 쓸 필요가 없습니다.
 4) 브라우저가 '로컬 네트워크 기기 접근'을 물으면 [허용]을 누릅니다.
-※ 화면에 창 없이 뒤에서 일합니다. 파일은 인터넷으로 나가지 않고 내 PC 안(127.0.0.1)에서만 오갑니다.`;
+※ 바탕화면에 비서가 나타나고, 뒤에서 한글 변환을 돕습니다. 비서를 오른쪽 클릭하면 숨기기·끄기가 있어요. 파일은 인터넷으로 나가지 않고 내 PC 안(127.0.0.1)에서만 오갑니다.`;
+  async function avatarState(payload2) {
+    const r = await fetch(base() + "/avatar/state", { method: "POST", headers: { "Content-Type": "text/plain" }, body: JSON.stringify(payload2) });
+    if (!r.ok) throw await err(r);
+    return r.json();
+  }
+  async function avatarInbox() {
+    const r = await fetch(base() + "/avatar/inbox");
+    if (!r.ok) throw await err(r);
+    return r.json();
+  }
+  async function avatarFile(id, name) {
+    const r = await fetch(base() + "/avatar/file?id=" + encodeURIComponent(id));
+    if (!r.ok) throw await err(r);
+    const blob = await r.blob();
+    return new File([blob], name || outName(r, "file"), { type: blob.type });
+  }
+  async function avatarShow(on2) {
+    try {
+      await fetch(base() + "/avatar/show?on=" + (on2 ? 1 : 0));
+    } catch (e) {
+    }
+  }
 
   // js/filetools.js
   init_store();
@@ -1468,9 +1488,9 @@
   }) {
     if (key === "compress") {
       const outs = [], lines2 = [];
-      const on = await ping(true);
+      const on2 = await ping(true);
       for (const f of files2.filter((f2) => ["hwp", "hwpx"].includes(ftype(f2)))) {
-        if (ftype(f) === "hwp" && !on) {
+        if (ftype(f) === "hwp" && !on2) {
           lines2.push(f.name + ": 건너뜀 (HWP는 한글 도우미를 켜야 합니다)");
           continue;
         }
@@ -1611,9 +1631,9 @@
       <div class="card"><h3>📕 PDF 변환</h3><p class="muted small">한글(HWP·HWPX) → PDF는 내 PC의 한글이 변환합니다(한글 도우미). 이미지 → PDF는 브라우저에서 바로 만듭니다.</p></div>
       <div class="card"><h3>🧩 파일 합치기</h3><p class="muted small">PDF·이미지 → PDF 하나. 같은 양식으로 만든 HWPX 여러 개(정산보고서 등)는 브라우저에서 바로 합치고, HWP나 양식이 다른 파일은 한글 도우미가 쪽 나눔으로 이어 붙입니다.</p></div>
     </div>
-    <div class="card"><h3>🔌 한글 도우미 <span data-st class="pill">확인 중…</span></h3>
+    <div class="card"><h3>🔌 AD 도우미 (바탕화면 비서 · 한글 변환) <span data-st class="pill">확인 중…</span></h3>
       <p class="muted small pre">${esc(HELPER_HELP)}</p>
-      <div class="row gap wrap"><a class="btn primary" data-dl href="${HELPER_EXE_URL}">⬇ 한글 도우미 받기 (Windows)</a><button class="btn" data-recheck>다시 확인</button>
+      <div class="row gap wrap"><a class="btn primary" data-dl href="${HELPER_EXE_URL}">⬇ AD 도우미 받기 (Windows)</a><button class="btn" data-recheck>다시 확인</button>
         <button class="btn" data-auto hidden></button><button class="btn ghost" data-quit hidden>도우미 끄기</button>
         <span class="grow"></span><label class="lbl inline">포트</label><input class="inp" style="width:90px" data-port></div>
     </div>
@@ -1647,7 +1667,7 @@
     port.onchange = () => {
       state.settings.helperPort = +port.value || 8765;
       Promise.resolve().then(() => (init_store(), store_exports)).then((s) => s.save("settings"));
-      check();
+      check2();
     };
     const drop = $(".drop", el);
     drop.onclick = async () => {
@@ -1667,7 +1687,7 @@
       if (f.length) openFileActions(f);
     });
     const st = $("[data-st]", el);
-    const check = async () => {
+    const check2 = async () => {
       st.textContent = "확인 중…";
       const i = await ping(true);
       st.textContent = i ? "연결됨 (v" + i.version + (i.pywin32 ? "" : ", pywin32 없음") + ")" : "꺼짐";
@@ -1681,7 +1701,7 @@
           try {
             await setAutostart(!i.autostart);
             toast(i.autostart ? "자동 실행을 껐습니다." : "다음부터 컴퓨터를 켜면 도우미도 같이 켜집니다.");
-            check();
+            check2();
           } catch (e) {
             toast(e.message, 5e3);
           }
@@ -1689,12 +1709,12 @@
         qt.onclick = async () => {
           await quit();
           toast("도우미를 껐습니다.");
-          setTimeout(check, 800);
+          setTimeout(check2, 800);
         };
       }
     };
-    $("[data-recheck]", el).onclick = check;
-    check();
+    $("[data-recheck]", el).onclick = check2;
+    check2();
     void $$;
   }
 
@@ -1942,6 +1962,139 @@
 
   // js/avatar.js
   init_config();
+
+  // js/native.js
+  init_store();
+  init_util();
+  init_config();
+  var on = false;
+  var pushT = null;
+  var pollT = null;
+  var lastPush = "";
+  var handlers = {};
+  var listeners2 = [];
+  var nativeOn = () => on;
+  function onNative(fn) {
+    listeners2.push(fn);
+  }
+  function css(name) {
+    return getComputedStyle(document.documentElement).getPropertyValue("--" + name).trim();
+  }
+  function payload() {
+    const s = state.settings, t2 = todayStr(), lim = ymd(addDays(/* @__PURE__ */ new Date(), 10));
+    const live2 = (x) => !x.done && !x.hidden;
+    const map = (kind) => (x) => ({ id: x.id, kind, title: x.title || "", date: x.date || "", end_date: x.end_date || "", time: x.time || "", place: x.place || "", prio: x.prio || "" });
+    const items = [
+      ...state.deadlines.filter((x) => live2(x) && x.date && x.date <= lim).map(map("deadline")),
+      ...state.schedules.filter((x) => live2(x) && x.date && x.date <= lim && (x.end_date || x.date) >= t2).map(map("schedule")),
+      ...state.tasks.filter((x) => live2(x) && (!x.date || x.date <= lim)).map(map("task"))
+    ].slice(0, 150);
+    const n = (s.userName || "").trim();
+    return {
+      on: !!s.avatarOn,
+      char: s.avatarChar === "f" ? "f" : "m",
+      name: (s.avatarName || "").trim() || (s.avatarChar === "f" ? "비비" : "바이브"),
+      call: n ? n + " " + (s.userCall || "선생님") : s.userCall || "선생님",
+      appUrl: location.origin + location.pathname,
+      theme: Object.fromEntries(["bg", "card", "fg", "sub", "accent", "border", "danger", "ok", "warn"].map((k) => [k, css(k)])),
+      items
+    };
+  }
+  async function push(force) {
+    if (!on) return;
+    const p = payload(), key = JSON.stringify(p);
+    if (!force && key === lastPush) return;
+    try {
+      await avatarState(p);
+      lastPush = key;
+    } catch (e) {
+      setOn(false);
+    }
+  }
+  function setOn(v) {
+    if (v === on) return;
+    on = v;
+    document.body.classList.toggle("native-av", on);
+    if (on) push(true);
+    listeners2.forEach((f) => f(on));
+  }
+  async function poll() {
+    clearTimeout(pollT);
+    if (on) {
+      try {
+        const r = await avatarInbox();
+        if (r.avatar && !r.avatar.running) setOn(false);
+        for (const c of r.cmds || []) await run(c);
+      } catch (e) {
+        setOn(false);
+      }
+    }
+    pollT = setTimeout(poll, document.visibilityState === "visible" ? 1500 : 5e3);
+  }
+  async function check() {
+    const info = await ping(true);
+    setOn(!!(info && info.avatar && info.avatar.running));
+  }
+  async function run(c) {
+    const h2 = handlers;
+    try {
+      if (c.type === "open") {
+        h2.go && h2.go("home");
+        setTimeout(() => window.dispatchEvent(new CustomEvent("desk:open", { detail: c.id })), 80);
+      } else if (c.type === "go") h2.go && h2.go(c.view || "home");
+      else if (c.type === "paste") window.dispatchEvent(new CustomEvent("desk:paste", { detail: c.text }));
+      else if (c.type === "done") {
+        const f = h2.findIt && h2.findIt(c.id);
+        if (f && !f.item.done) {
+          h2.toggleDone(f.item, f.kind);
+          toast("✓ 완료: " + f.item.title);
+        }
+      } else if (c.type === "char") {
+        state.settings.avatarChar = c.char === "f" ? "f" : "m";
+        state.settings.profileAt = (/* @__PURE__ */ new Date()).toISOString();
+        save("profile");
+      } else if (c.type === "avatarOff") {
+        h2.setAvatarOn && h2.setAvatarOn(false);
+        toast("비서를 숨겼어요. 위쪽 [🙋 비서 켜기]로 다시 부를 수 있어요.", 5e3);
+      } else if (c.type === "files") {
+        const files2 = [];
+        for (const f of c.files || []) files2.push(await avatarFile(f.id, f.name));
+        if (files2.length && h2.openFileActions) h2.openFileActions(files2);
+      }
+    } catch (e) {
+      toast("비서 명령 처리 실패: " + e.message, 5e3);
+    }
+  }
+  function initNative(hs) {
+    handlers = hs;
+    if (IS_DEMO || document.body.classList.contains("phone")) return;
+    check().then(() => poll());
+    setInterval(check, 3e4);
+    onChange(() => {
+      clearTimeout(pushT);
+      pushT = setTimeout(() => push(false), 700);
+    });
+    const now = () => {
+      if (document.visibilityState === "visible") {
+        check();
+        poll();
+      }
+    };
+    document.addEventListener("visibilitychange", now);
+    window.addEventListener("focus", now);
+  }
+  function nativeShow(v) {
+    if (on) {
+      avatarShow(v);
+      push(true);
+    }
+  }
+  async function recheckNative() {
+    await check();
+    return on;
+  }
+
+  // js/avatar.js
   var avatarName = () => (state.settings.avatarName || "").trim() || AVATAR_NAMES[state.settings.avatarChar === "f" ? "f" : "m"];
   var root = null;
   var img = null;
@@ -2056,17 +2209,18 @@
     img.src = src(expr);
     if (!state.settings.avatarOn && panel) closePanel();
   }
-  function setAvatarOn(on) {
-    if (!on && pipWin) {
+  function setAvatarOn(on2) {
+    if (!on2 && pipWin) {
       try {
         pipWin.close();
       } catch (e) {
       }
     }
-    state.settings.avatarOn = on;
+    state.settings.avatarOn = on2;
     save("settings");
     applyAvatar();
-    if (on) {
+    nativeShow(on2);
+    if (on2) {
       setExpr("wave", 2500);
       say(call() + ", 다시 왔어요!", 4);
     }
@@ -2140,6 +2294,18 @@
     else msg += "\n파일을 저한테 끌어 놓으면 변환·합치기를 도와드려요.";
     say(msg, 8);
     if (c.overdue) setTimeout(() => setExpr("worry", 3e3), 8200);
+    setTimeout(() => {
+      const k = "ad_pop_hint", t2 = todayStr();
+      if (nativeOn() || IS_DEMO || document.body.classList.contains("phone") || pipWin) return;
+      try {
+        if (localStorage.getItem(k) === t2) return;
+        localStorage.setItem(k, t2);
+      } catch (e) {
+        return;
+      }
+      setExpr("point", 4e3);
+      say("저를 바탕화면으로 꺼내 주실래요?\n브라우저를 닫아도 옆에 있을게요.\n위쪽 [📌 바탕화면에 띄우기]를 눌러 주세요!", 10);
+    }, 9500);
   }
   function row(x, kind) {
     const t2 = todayStr();
@@ -2377,9 +2543,9 @@
     lastDoc = document;
   }, true);
   function armAutoPop() {
-    if (!state.settings.avatarPopAuto || !pipSupported() || document.body.classList.contains("phone")) return;
+    if (!state.settings.avatarPip || !pipSupported() || document.body.classList.contains("phone")) return;
     const go2 = (e) => {
-      if (pipWin || !state.settings.avatarPopAuto || document.body.classList.contains("landing-on")) return;
+      if (pipWin || !state.settings.avatarPip || nativeOn() || document.body.classList.contains("landing-on")) return;
       if (e.target.closest && e.target.closest("[data-pin],[data-popav]")) return;
       document.removeEventListener("pointerdown", go2, true);
       popOut();
@@ -4870,9 +5036,9 @@ ${MASK_NOTE}`;
   function getDoc(p) {
     return $("[data-doc]", p || root2).value;
   }
-  function setDoc(p, t2, push = true) {
+  function setDoc(p, t2, push2 = true) {
     const ta = $("[data-doc]", p || root2);
-    if (push && ta.value !== t2) pushUndo();
+    if (push2 && ta.value !== t2) pushUndo();
     ta.value = t2;
     gm.doc = t2;
     persist();
@@ -5491,12 +5657,12 @@ ${MASK_NOTE}`;
   }
   var busy2 = false;
   var lastAt = 0;
-  var listeners2 = /* @__PURE__ */ new Set();
+  var listeners3 = /* @__PURE__ */ new Set();
   function onSyncStatus(fn) {
-    listeners2.add(fn);
+    listeners3.add(fn);
   }
   function status(s) {
-    for (const f of listeners2) try {
+    for (const f of listeners3) try {
       f(s);
     } catch (e) {
     }
@@ -5737,9 +5903,9 @@ function out(o) {
      <label class="lbl">소속·부서</label><input class="inp" data-s="userDept" placeholder="예: 인성체육급식과">
      <label class="row gap"><input type="checkbox" data-c="avatarOn"> 화면 비서(아바타) 켜기</label>
      <div class="two"><div><label class="lbl">캐릭터</label><select class="inp" data-s="avatarChar"><option value="m">남 · 바이브</option><option value="f">여 · 비비</option></select></div><div><label class="lbl">비서 이름 <small>(비우면 바이브·비비)</small></label><input class="inp" data-s="avatarName" placeholder="바이브 / 비비"></div></div>
-     <div class="pop-box"><b>📌 바탕화면에 띄우기</b> <small class="muted">(크롬·엣지)</small>
-       <p class="muted small">브라우저를 작업 표시줄로 내려도 비서가 다른 프로그램 위에 작은 창으로 떠 있어요. 파일을 끌어 놓거나 글을 붙여 넣을 수 있어요.<br>※ AD 탭(창)을 <b>닫으면</b> 같이 닫혀요. 내려 두기(최소화)만 해 주세요.</p>
-       <div class="row gap"><button class="btn sm primary" data-popnow>지금 띄우기</button><label class="row gap small"><input type="checkbox" data-c="avatarPopAuto"> AD를 켜면 자동으로 띄우기 <small class="muted">(화면을 한 번 누르면 떠요)</small></label></div></div>
+     <div class="pop-box"><b>📌 바탕화면 비서</b> <span class="pill" data-navst>확인 중…</span>
+       <p class="muted small">브라우저를 닫아도 비서가 바탕화면에 늘 떠 있어요.</p>
+       <div class="row gap wrap"><button class="btn sm primary" data-navdl>📌 바탕화면에 꺼내기</button></div></div>
      <button class="btn sm" data-avreset>비서 위치 처음대로</button>
      <p class="muted small">이름은 이 브라우저에만 저장되고 AI에는 보내지 않습니다.</p></div>
    <div class="card"><h3>🎨 화면</h3>
@@ -5804,7 +5970,6 @@ function out(o) {
         if (i.dataset.c === "avatarOn") return setAvatarOn(i.checked);
         s[i.dataset.c] = i.checked;
         save("settings");
-        if (i.dataset.c === "avatarPopAuto" && i.checked) toast("다음부터 AD를 켜고 화면을 한 번 누르면 비서가 바탕화면에 떠요.", 4500);
         if (i.dataset.c === "notify" && i.checked && "Notification" in window && Notification.permission === "default") Notification.requestPermission();
       };
     });
@@ -5816,11 +5981,15 @@ function out(o) {
       };
     });
     {
-      const pn = $("[data-popnow]", page);
-      if (!pipSupported()) {
-        pn.disabled = true;
-        pn.textContent = "이 브라우저는 지원 안 함";
-      } else pn.onclick = () => popOut();
+      const st = $("[data-navst]", page), dl = $("[data-navdl]", page);
+      const draw = (v) => {
+        st.textContent = v ? "🟢 바탕화면에 있음" : "⚪ 아직 안 꺼냄";
+        st.classList.toggle("ok", v);
+        dl.hidden = v;
+      };
+      draw(nativeOn());
+      recheckNative().then(draw);
+      dl.onclick = () => document.querySelector("[data-popav]")?.click();
     }
     $("[data-avreset]", page).onclick = () => {
       delete s.avatarPos;
@@ -6867,6 +7036,7 @@ function out(o) {
   }
 
   // js/app.js
+  init_util();
   var VIEWS = {
     home: { label: "홈", icon: "🏠", group: "", render: renderHome },
     deadline: { label: "마감", icon: "⏰", group: "업무", render: (el) => renderList(el, "마감"), badge: () => state.deadlines.filter((x) => !x.done && x.date && x.date <= todayStr()).length },
@@ -6970,17 +7140,21 @@ function out(o) {
     drawAv();
     const pb = $("[data-popav]", hd);
     const drawPop = () => {
-      pb.hidden = !pipSupported();
+      pb.hidden = nativeOn();
       pb.textContent = isPopped() ? "📥 비서 앱 안으로" : "📌 바탕화면에 띄우기";
       pb.classList.toggle("on", isPopped());
     };
     pb.onclick = () => {
       if (isPopped()) popIn();
-      else popOut();
+      else offerDesktopAvatar();
     };
     onPipChange(() => {
       drawPop();
       drawAv();
+    });
+    onNative((v) => {
+      drawPop();
+      if (v && isPopped()) popIn();
     });
     drawPop();
     $("[data-quick]", hd).onclick = quickAdd;
@@ -7095,6 +7269,7 @@ function out(o) {
     setGmNavigator(go);
     initAvatar();
     armAutoPop();
+    initNative({ go, findIt, toggleDone, openFileActions, setAvatarOn });
     globalDrop();
     onChange((reason) => rerender(reason));
     window.addEventListener("hashchange", () => {
@@ -7171,4 +7346,32 @@ function out(o) {
     console.error(e);
     document.body.appendChild(h('<pre class="fatal"></pre>')).textContent = "시작하지 못했습니다: " + e.message;
   });
+  async function offerDesktopAvatar() {
+    if (await recheckNative()) return toast("비서가 이미 바탕화면에 있어요 😊");
+    const body = h(`<div class="pop-guide">
+    <div class="pg-step"><b>1</b><div>아래 <b>[⬇ 받기]</b>를 눌러요.</div></div>
+    <div class="pg-step"><b>2</b><div>받은 파일을 <b>열어요</b>.<small>파란 창이 뜨면 <b>[추가 정보] → [실행]</b></small></div></div>
+    <div class="pg-step"><b>3</b><div>끝! 비서가 바탕화면으로 나와요.<small>컴퓨터를 켤 때마다 같이 켜져요.</small></div></div>
+    <p class="pg-wait" data-wait hidden>⏳ 비서가 나오기를 기다리는 중…</p>
+  </div>`);
+    let timer2 = null;
+    const v = await openModal({
+      title: "📌 비서를 바탕화면에 꺼내기",
+      body,
+      buttons: [{ label: "닫기", value: null }, { label: "⬇ 받기", kind: "primary", onClick: () => {
+        location.href = HELPER_EXE_URL;
+        $("[data-wait]", body).hidden = false;
+        return false;
+      } }],
+      onOpen: (b, close) => {
+        timer2 = setInterval(async () => {
+          if (await recheckNative()) close("ok");
+        }, 2500);
+      }
+    });
+    clearInterval(timer2);
+    if (v === "ok") {
+      toast("🎉 비서가 바탕화면으로 나왔어요!", 4e3);
+    }
+  }
 })();

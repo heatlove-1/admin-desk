@@ -547,3 +547,11 @@ body.pip-body { margin: 0; min-height: 100vh; overflow: hidden; background: var(
 .pop-box p { margin: 4px 0 8px }
 [data-popav].on { background: var(--accent); color: #fff; border-color: var(--accent) }
 @media (max-width: 900px) { [data-popav] { display: none } }
+body.native-av #avatar, body.native-av .av-panel:not(.in-pip), body.native-av [data-popav] { display: none !important }
+.warn-box { background: color-mix(in srgb, var(--warn) 14%, transparent); border-radius: 10px; padding: 8px 10px }
+.pop-guide { display: flex; flex-direction: column; gap: 12px; font-size: 1.05em }
+.pg-step { display: flex; gap: 12px; align-items: flex-start }
+.pg-step > b { flex: none; width: 30px; height: 30px; border-radius: 50%; background: var(--accent); color: #fff; display: flex; align-items: center; justify-content: center }
+.pg-step > div { padding-top: 4px }
+.pg-step small { display: block; color: var(--sub); margin-top: 2px }
+.pg-wait { margin: 4px 0 0; color: var(--accent); font-weight: 600; animation: breathe 1.6s ease-in-out infinite }
