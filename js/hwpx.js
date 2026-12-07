@@ -252,7 +252,7 @@ export async function compressHwpx(buf, opt = {}) {
     i++
     if (opt.onProgress) opt.onProgress('그림 ' + i + '/' + names.length + ' 처리 중')
     const data = await zip.file(name).async('uint8array')
-    if (data.length < 40 * 1024) continue
+    if (data.length < (opt.minBytes || 40 * 1024)) continue
     const ext = extOf(name)
     const mime = ext === 'png' ? 'image/png' : ext === 'bmp' ? 'image/bmp' : 'image/jpeg'
     const src = new Blob([data], { type: mime })

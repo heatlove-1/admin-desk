@@ -56,7 +56,7 @@ export function renderGongmun(el) {
     </div>
     <div class="card">
       <div class="row between"><h3>④ 참고 자료 <small class="muted">관련 공문·캡처·엑셀</small></h3><button class="btn sm" data-addfile>파일 넣기</button></div>
-      <div class="drop small-drop" data-drop>파일을 끌어 놓거나, 여기를 누른 뒤 <b>Ctrl+V</b>로 캡처 붙여넣기<br><span class="muted small">PDF·이미지는 AI가 직접 읽고, HWPX·DOCX·XLSX·TXT는 글을 뽑아 보냅니다 (HWP는 한글 도우미)</span></div>
+      <div class="drop small-drop" data-drop>파일·글을 끌어 놓거나, 여기를 누른 뒤 <b>Ctrl+V</b>로 캡처·글 붙여넣기<br><span class="muted small">PDF·이미지는 AI가 직접 읽고, HWPX·DOCX·XLSX·TXT는 글을 뽑아 보냅니다 (HWP는 한글 도우미)</span></div>
       <div class="flist" data-files></div>
       <details><summary>붙여넣은 글 (관련 공문 본문 등)</summary><textarea class="inp" rows="5" data-f="material" placeholder="받은 공문, 메신저 내용, 계획서 일부 등을 붙여 넣으세요"></textarea></details>
       <details><summary>형식 참고 — 지난 공문·내 양식 (구성·문체만 따름)</summary><textarea class="inp" rows="5" data-f="formatRef" placeholder="작년 공문이나 내 양식을 붙여 넣으면 그 구성을 따릅니다. 날짜·금액은 가져오지 않습니다."></textarea></details>
@@ -135,7 +135,13 @@ function bind(p) {
   drop.tabIndex = 0
   drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over') })
   drop.addEventListener('dragleave', () => drop.classList.remove('over'))
-  drop.addEventListener('drop', e => { e.preventDefault(); e.stopPropagation(); drop.classList.remove('over'); addFiles(Array.from(e.dataTransfer.files || [])) })
+  drop.addEventListener('drop', e => {
+    e.preventDefault(); e.stopPropagation(); drop.classList.remove('over')
+    const fs = Array.from(e.dataTransfer.files || [])
+    if (fs.length) return addFiles(fs)
+    const t = e.dataTransfer.getData('text/plain')
+    if (t && t.trim()) { const ta = $('[data-f=material]', p); ta.value = (ta.value ? ta.value + '\n\n' : '') + t; gm.material = ta.value; ta.closest('details').open = true; persist(); toast('붙여넣은 글에 넣었습니다.') }
+  })
   drop.addEventListener('paste', e => {
     const fs = Array.from(e.clipboardData.files || [])
     if (fs.length) { e.preventDefault(); addFiles(fs.map((f, i) => f.name === 'image.png' ? new File([f], '캡처' + (files.length + i + 1) + '.png', { type: f.type }) : f)) } else {

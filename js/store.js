@@ -45,9 +45,12 @@ export const DEFAULT_SETTINGS = {
   geminiKey: '', model: 'gemini-3.8-flash', fallbackModel: 'gemini-3.6-flash', maskPersonal: true,
   helperPort: 8765, notify: true, preAlertMin: 10,
   gmSender: '시교육청', gmDept: '', gcalClientId: '', gcalOn: false,
-  compressMaxSide: 1600, compressQuality: 0.75,
+  compressMaxSide: 1600, compressQuality: 0.75, compressTargetMB: 10,
   aiLinks: true
 }
+
+// 폰에서는 비서를 기본으로 끕니다(설정에서 켤 수 있음).
+if (/Android|iPhone|Mobile/i.test(navigator.userAgent || '')) DEFAULT_SETTINGS.avatarOn = false
 
 export const state = {
   deadlines: [], schedules: [], tasks: [], memos: [], snippets: [], contacts: [], alarms: [],
@@ -127,7 +130,11 @@ export function importObject(d, mode = 'replace') {
     if (!o.id) o.id = newId(k.slice(0, 2))
     if (o.images && !Array.isArray(o.images)) o.images = []
     // 데스크앱 이미지(파일 이름)는 웹으로 옮겨 오지 않습니다.
-    if (Array.isArray(o.images)) o.images = o.images.filter(n => String(n).startsWith('img_web_'))
+    if (Array.isArray(o.images)) {
+      const legacy = o.images.filter(n => !String(n).startsWith('img_web_'))
+      o.images = o.images.filter(n => String(n).startsWith('img_web_'))
+      if (legacy.length) o.images_legacy = legacy   // [설정 → 데스크앱 사진 가져오기]로 붙입니다
+    }
     return o
   }
   for (const k of DATA_KEYS) {

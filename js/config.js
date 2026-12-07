@@ -9,6 +9,15 @@ export const APP = {
   insta: '@smartvibe_edu',
   instaUrl: 'https://www.instagram.com/smartvibe_edu/'
 }
+// GitHub 저장소(도우미 exe 내려받기용). github.io 에서 열면 주소에서 알아냅니다.
+export const REPO = (() => {
+  if (/\.github\.io$/.test(location.hostname)) {
+    const seg = location.pathname.split('/').filter(Boolean)[0]
+    if (seg) return location.hostname.split('.')[0] + '/' + seg
+  }
+  return 'heatlove-1/admin-desk'
+})()
+export const HELPER_EXE_URL = 'https://github.com/' + REPO + '/releases/latest/download/AD-Hangul-Helper.exe'
 export const IS_DEMO = new URLSearchParams(location.search).has('demo')
 export const fullName = () => APP.name + ' · ' + APP.sub
 // 비서 이름 (데스크앱과 같게)

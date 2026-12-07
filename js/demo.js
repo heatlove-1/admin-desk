@@ -9,7 +9,7 @@ export async function seedDemo() {
   const it = (o) => ({ id: newId('d'), body: '', time: '', end_date: '', place: '', prio: '보통', done: false, hidden: false, link_id: '', repeat: '', images: [], ts: nowStamp(), ...o })
   state.settings.userName = '체험'
   state.settings.userCall = '선생님'
-  state.settings.avatarOn = true
+  state.settings.avatarOn = !/Android|iPhone|Mobile/i.test(navigator.userAgent || '')
   state.deadlines = [
     it({ title: '2027학년도 학교운동부 운영계획 제출', date: d(2), time: '18:00', prio: '높음', body: '업무관리시스템으로 제출' }),
     it({ title: '체육꿈나무 운영비 정산보고서 취합', date: d(5), time: '17:00' }),

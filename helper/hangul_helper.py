@@ -27,12 +27,13 @@ import urllib.parse
 import uuid
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-VERSION = "1.0"
+VERSION = "1.1"
 PORT = 8765
 ALLOWED_ORIGINS = [
     "https://heatlove-1.github.io",
     "http://localhost",
     "http://127.0.0.1",
+    "null",                # index.html 을 더블클릭해서 연 경우(file://)
 ]
 MAX_UPLOAD = 300 * 1024 * 1024
 WORK = os.path.join(tempfile.gettempdir(), "admin_desk_hangul_helper")
@@ -40,8 +41,62 @@ UPLOADS = {}          # id -> (경로, 원래 이름, 올린 시각)
 KEEP_SEC = 60 * 60    # 올린 파일은 1시간 뒤 지웁니다
 
 
+FROZEN = getattr(sys, "frozen", False)          # exe 로 실행 중인지
+LOG_FILE = os.path.join(tempfile.gettempdir(), "AD_hangul_helper.log")
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+RUN_NAME = "AD_HangulHelper"
+
+
 def log(msg):
-    print(time.strftime("[%H:%M:%S] ") + msg, flush=True)
+    line = time.strftime("[%H:%M:%S] ") + msg
+    try:
+        print(line, flush=True)
+    except Exception:
+        pass
+    try:
+        with open(LOG_FILE, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+    except Exception:
+        pass
+
+
+def msgbox(text, title="AD 한글 도우미", yesno=False):
+    """창 없이(exe) 실행할 때 알림을 띄웁니다. 예/아니요 질문이면 True/False."""
+    try:
+        import ctypes
+        flags = (0x04 if yesno else 0x40) | 0x40000   # 예/아니요 또는 정보 · 맨 앞으로
+        return ctypes.windll.user32.MessageBoxW(0, text, title, flags) == 6
+    except Exception:
+        return False
+
+
+def run_command():
+    if FROZEN:
+        return '"%s" --quiet' % sys.executable
+    return '"%s" "%s" --quiet' % (sys.executable.replace("python.exe", "pythonw.exe"), os.path.abspath(__file__))
+
+
+def autostart_get():
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
+            winreg.QueryValueEx(k, RUN_NAME)
+            return True
+    except Exception:
+        return False
+
+
+def autostart_set(on):
+    """컴퓨터 켤 때 자동 실행(현재 사용자 시작프로그램 레지스트리)."""
+    import winreg
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
+        if on:
+            winreg.SetValueEx(k, RUN_NAME, 0, winreg.REG_SZ, run_command())
+        else:
+            try:
+                winreg.DeleteValue(k, RUN_NAME)
+            except FileNotFoundError:
+                pass
 
 
 def origin_ok(origin):
@@ -285,7 +340,21 @@ class Handler(BaseHTTPRequestHandler):
                 import win32com.client  # noqa: F401
             except Exception:
                 ok = False
-            self._json(200, {"ok": True, "version": VERSION, "pywin32": ok, "os": os.name})
+            self._json(200, {"ok": True, "version": VERSION, "pywin32": ok, "os": os.name,
+                             "autostart": autostart_get() if os.name == "nt" else False, "exe": FROZEN})
+            return
+        if self.path.startswith("/autostart"):
+            on = "on=1" in self.path
+            try:
+                autostart_set(on)
+                self._json(200, {"ok": True, "autostart": autostart_get()})
+            except Exception as e:
+                self._json(500, {"error": str(e)})
+            return
+        if self.path.startswith("/quit"):
+            self._json(200, {"ok": True})
+            log("웹앱에서 끄기를 눌렀습니다.")
+            threading.Thread(target=lambda: (time.sleep(0.5), os._exit(0)), daemon=True).start()
             return
         self._json(404, {"error": "없는 주소"})
 
@@ -355,14 +424,36 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     global PORT
-    if len(sys.argv) > 1 and sys.argv[1].isdigit():
-        PORT = int(sys.argv[1])
+    for a in sys.argv[1:]:
+        if a.isdigit():
+            PORT = int(a)
     os.makedirs(WORK, exist_ok=True)
     if os.name != "nt":
         log("※ Windows 가 아니라 한글을 쓸 수 없습니다. 연결 확인만 됩니다.")
-    srv = HTTPServer(("127.0.0.1", PORT), Handler)   # 내 PC 안에서만 받습니다
+    try:
+        srv = HTTPServer(("127.0.0.1", PORT), Handler)   # 내 PC 안에서만 받습니다
+    except OSError:
+        log("이미 켜져 있습니다(포트 %d 사용 중)." % PORT)
+        if FROZEN and "--quiet" not in sys.argv:
+            msgbox("한글 도우미가 이미 켜져 있습니다.")
+        return
     log("한글 도우미 %s 켜짐 → http://127.0.0.1:%d  (끄려면 이 창을 닫으세요)" % (VERSION, PORT))
     log("허용한 웹 주소: " + ", ".join(ALLOWED_ORIGINS))
+    # 처음 실행(exe)이면 자동 실행 여부를 한 번 묻습니다.
+    if FROZEN and os.name == "nt" and "--quiet" not in sys.argv:
+        flag = os.path.join(os.environ.get("APPDATA", tempfile.gettempdir()), "AD_hangul_helper_asked")
+        if not os.path.exists(flag):
+            try:
+                open(flag, "w").close()
+            except Exception:
+                pass
+            if msgbox("한글 도우미가 켜졌습니다.\n\n컴퓨터를 켤 때 자동으로 같이 켤까요?\n(나중에 AD의 [파일 도구]에서 바꿀 수 있습니다)", yesno=True):
+                try:
+                    autostart_set(True)
+                except Exception as e:
+                    log("자동 실행 설정 실패: %s" % e)
+        else:
+            msgbox("한글 도우미가 켜졌습니다.\n화면에는 창이 없고, 뒤에서 일합니다.\n끄려면 AD의 [파일 도구 → 도우미 끄기]를 누르세요.")
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

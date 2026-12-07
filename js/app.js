@@ -11,6 +11,7 @@ import { AI_SITES } from './ai.js'
 import { APP, IS_DEMO, fullName } from './config.js'
 import { showLanding, hasStarted, onboarding, demoBanner } from './landing.js'
 import { seedDemo } from './demo.js'
+import { initAutoSync, handleConnectHash, onSyncStatus, syncNow, isConnected } from './sync.js'
 
 const VIEWS = {
   home: { label: '홈', icon: '🏠', group: '', render: renderHome },
@@ -26,6 +27,10 @@ const VIEWS = {
   settings: { label: '설정·백업', icon: '⚙', group: '관리', render: renderSettings, sticky: true }
 }
 let current = 'home'
+// 폰(좁은 화면)에서는 공문 작업실·파일 도구를 빼고 아래 탭 막대를 씁니다.
+export const IS_PHONE = window.matchMedia('(max-width: 820px)').matches && /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)
+const PHONE_HIDE = ['gongmun', 'files']
+const TABS = [['home', '🏠', '홈'], ['schedule', '📅', '일정'], ['deadline', '⏰', '마감'], ['task', '☑', '업무'], ['memo', '📝', '메모']]
 const main = () => $('#main')
 
 function buildNav() {
@@ -33,6 +38,7 @@ function buildNav() {
   nav.innerHTML = ''
   let g = null
   for (const [k, v] of Object.entries(VIEWS)) {
+    if (IS_PHONE && PHONE_HIDE.includes(k)) continue
     if (v.group !== g) { g = v.group; if (g) nav.appendChild(h('<div class="nav-group">' + g + '</div>')) }
     const b = h('<a class="nav-btn" href="#' + k + '" data-v="' + k + '"><span class="ni">' + v.icon + '</span><span class="nl">' + v.label + '</span><span class="badge" hidden></span></a>')
     nav.appendChild(b)
@@ -41,6 +47,11 @@ function buildNav() {
   for (const s of AI_SITES) nav.appendChild(h('<a class="nav-btn ext" style="--c:' + s.color + '" href="' + s.url + '" target="_blank" rel="noopener"><span class="ni dot"></span><span class="nl">' + s.name + ' ↗</span></a>'))
   nav.appendChild(h('<a class="nav-credit" href="' + APP.instaUrl + '" target="_blank" rel="noopener">✦ ' + APP.credit + '<small>' + fullName() + ' v' + APP.version + '</small></a>'))
   updateBadges()
+  if (IS_PHONE && !document.getElementById('tabbar')) {
+    document.body.classList.add('phone')
+    const bar = h('<nav id="tabbar">' + TABS.map(([k, i, l]) => '<a href="#' + k + '" data-v="' + k + '"><span>' + i + '</span>' + l + '</a>').join('') + '</nav>')
+    document.body.appendChild(bar)
+  }
 }
 function updateBadges() {
   for (const [k, v] of Object.entries(VIEWS)) {
@@ -51,10 +62,10 @@ function updateBadges() {
   }
 }
 export function go(view) {
-  if (!VIEWS[view]) view = 'home'
+  if (!VIEWS[view] || (IS_PHONE && PHONE_HIDE.includes(view))) view = 'home'
   if (location.hash !== '#' + view) { location.hash = view; return }
   current = view
-  $$('.nav-btn').forEach(b => b.classList.toggle('on', b.dataset.v === view))
+  $$('.nav-btn, #tabbar a').forEach(b => b.classList.toggle('on', b.dataset.v === view))
   document.title = VIEWS[view].label + ' · ' + fullName()
   main().scrollTop = 0
   VIEWS[view].render(main())
@@ -77,6 +88,7 @@ function header() {
     <a class="brand" href="#home"><img src="assets/icon.svg" alt=""><b>${APP.name}</b><span>${APP.sub}</span></a>
     <a class="made" href="${APP.instaUrl}" target="_blank" rel="noopener">${APP.credit}</a>
     <span class="grow"></span><span class="clock" data-clock></span>
+    <button class="btn sm sync-btn" data-sync title="폰·PC 동기화" hidden>☁</button>
     <button class="btn sm" data-quick title="붙여넣어 등록 (Alt+N)">＋ 빠른 등록</button>
     <button class="btn sm" data-av title="화면 비서 켜기/끄기"></button>`
   $('[data-menu]', hd).onclick = () => document.body.classList.toggle('nav-open')
@@ -85,6 +97,15 @@ function header() {
   av.onclick = () => { setAvatarOn(!state.settings.avatarOn); drawAv() }
   drawAv()
   $('[data-quick]', hd).onclick = quickAdd
+  const sb = $('[data-sync]', hd)
+  const drawSync = s => {
+    sb.hidden = !isConnected()
+    sb.className = 'btn sm sync-btn ' + (s ? s.state : '')
+    sb.textContent = s && s.state === 'busy' ? '⟳ 동기화 중' : s && s.state === 'err' ? '☁ 동기화 오류' : '☁ 동기화됨'
+    sb.title = s && s.msg ? s.msg : '마지막 동기화: ' + (state.settings.lastSync || '-') + ' (누르면 지금 동기화)'
+  }
+  sb.onclick = () => syncNow()
+  onSyncStatus(drawSync); drawSync(null)
   const clock = $('[data-clock]', hd)
   const tick = () => { const d = new Date(); clock.textContent = (d.getMonth() + 1) + '. ' + d.getDate() + '.(' + '일월화수목금토'[d.getDay()] + ') ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) }
   tick(); setInterval(tick, 15000)
@@ -163,7 +184,7 @@ function boot() {
   initAvatar()
   globalDrop()
   onChange(reason => rerender(reason))
-  window.addEventListener('hashchange', () => { if (location.hash === '#intro') return showLanding(() => go('home')); go(location.hash.slice(1)) })
+  window.addEventListener('hashchange', () => { if (location.hash === '#intro') return showLanding(() => go('home')); if (location.hash.startsWith('#sync=')) return handleConnectHash(location.hash); go(location.hash.slice(1)) })
   window.addEventListener('beforeunload', () => { flush() })
   document.addEventListener('visibilitychange', () => { if (document.hidden) flush() })
   document.addEventListener('keydown', e => {
@@ -189,7 +210,13 @@ async function start() {
     boot()
     return
   }
-  const begin = () => { if (!$('#top').children.length) boot(); if (!state.settings.onboarded) setTimeout(() => onboarding(go), 300) }
+  const syncHash = location.hash.startsWith('#sync=') ? location.hash : ''
+  if (syncHash) localStorage.setItem('admin_desk_started', '1')
+  const begin = async () => {
+    if (!$('#top').children.length) { boot(); initAutoSync(onChange) }
+    if (syncHash) await handleConnectHash(syncHash)
+    if (!state.settings.onboarded) setTimeout(() => onboarding(go), 300)
+  }
   if (!hasStarted() || location.hash === '#intro') showLanding(begin)
   else begin()
 }

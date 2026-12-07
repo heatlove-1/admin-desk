@@ -5,6 +5,9 @@ import { MODEL_CATALOG, hasKey, generate, textPart } from '../ai.js'
 import { applyAvatar, setAvatarOn } from '../avatar.js'
 import { THEMES, applyTheme } from '../theme.js'
 import { APP, IS_DEMO, fullName } from '../config.js'
+import * as SY from '../sync.js'
+import { imgPut, kvSet } from '../store.js'
+import { shrinkImage, newId, copyText } from '../util.js'
 
 export function renderSettings(el) {
   const s = state.settings
@@ -31,12 +34,14 @@ export function renderSettings(el) {
      <datalist id="models">${MODEL_CATALOG.map(([m, n]) => '<option value="' + m + '">' + n + '</option>').join('')}</datalist>
      <label class="row gap"><input type="checkbox" data-c="maskPersonal"> 휴대전화·이메일·주민번호는 가려서 보내고 결과에서 되살리기</label>
      <label class="lbl">발송 범위 문구 발신 약칭</label><input class="inp" data-s="gmSender" placeholder="시교육청"></div>
+   <div class="card sync-card" data-synccard><h3>📱 폰·PC 동기화 <small class="muted">내 구글 드라이브에 보관</small></h3><div data-syncbody></div></div>
    <div class="card"><h3>💾 백업 · 옮기기</h3>
      <p class="muted small">모든 자료는 <b>이 PC의 이 브라우저</b>에만 저장됩니다. 다른 PC·브라우저로 옮기거나 지우기 전에는 백업 파일을 받아 두세요. 하루 한 번 자동 백업(7일치)도 브라우저 안에 남깁니다.</p>
      <div class="row gap wrap"><button class="btn primary" data-exp>백업 파일 받기</button><button class="btn" data-imp>백업 불러오기</button><button class="btn" data-auto>자동 백업에서 되살리기</button></div>
      <h4>데스크앱(Compact Desk)에서 옮겨 오기</h4>
      <p class="muted small">데스크앱 폴더의 <code>compact_desk_data.json</code>을 고르면 마감·일정·업무·메모·문구·연락처를 가져옵니다. (메모 사진 파일은 옮겨지지 않습니다)</p>
      <div class="row gap"><button class="btn" data-desk="merge">합쳐서 가져오기</button><button class="btn" data-desk="replace">바꿔서 가져오기</button></div>
+     <p class="muted small" data-photonote></p><button class="btn" data-photos>🖼 데스크앱 메모 사진 가져오기</button>
      <p class="muted small" data-cnt></p></div>
    <div class="card" data-autostart><h3>🖥 컴퓨터 켤 때 자동으로 열기</h3>
      <p class="muted small">웹앱은 스스로 켜지지 못해서, 윈도우 '시작프로그램' 폴더에 바로가기를 넣어 두는 방식으로 켭니다.</p>
@@ -87,6 +92,8 @@ export function renderSettings(el) {
     const ev = window.__installPrompt
     if (ev) { ev.prompt(); window.__installPrompt = null } else toast('주소창 오른쪽의 [설치] 아이콘(⊕)을 누르거나, 메뉴 ⋮ → [앱 설치]를 고르세요.', 6000)
   }
+  drawSync(page)
+  drawPhotos(page)
   const cnt = () => { $('[data-cnt]', page).textContent = '지금: 마감 ' + state.deadlines.length + ' · 일정 ' + state.schedules.length + ' · 업무 ' + state.tasks.length + ' · 메모 ' + state.memos.length + ' · 문구 ' + state.snippets.length + ' · 연락처 ' + state.contacts.length }
   cnt()
   $('[data-exp]', page).onclick = async () => { await flush(); download(new Blob([JSON.stringify(exportObject(), null, 1)], { type: 'application/json' }), 'AD_백업_' + todayStr() + '.json') }
@@ -112,5 +119,86 @@ export function renderSettings(el) {
         applyData(list[+x.dataset.i].data); save('restore'); close(null); toast('되살렸습니다.'); cnt()
       })
     })
+  }
+}
+
+// ---------------- 폰·PC 동기화 카드 ----------------
+function drawSync(page) {
+  const box = $('[data-syncbody]', page)
+  const s = state.settings
+  if (IS_DEMO) { box.innerHTML = '<p class="muted small">데모에서는 동기화를 쓸 수 없습니다.</p>'; return }
+  if (SY.isConnected()) {
+    box.innerHTML = '<p>🟢 <b>연결됨</b> · 마지막 동기화 <span data-last>' + esc(s.lastSync || '-') + '</span></p>' +
+      '<p class="muted small">고친 뒤 20초 안에, 켤 때, 5분마다 자동으로 맞춥니다. 메모 사진은 기기마다 따로 보관됩니다.</p>' +
+      '<div class="row gap wrap"><button class="btn primary" data-now>지금 동기화</button><button class="btn" data-qr>📱 폰 연결 QR</button><button class="btn ghost" data-off>연결 끊기</button></div>'
+    $('[data-now]', box).onclick = async () => { await SY.syncNow(); drawSync(page) }
+    $('[data-qr]', box).onclick = () => SY.showConnectQR()
+    $('[data-off]', box).onclick = async () => {
+      if (!(await confirmBox('이 기기의 동기화 연결을 끊을까요? (자료는 이 기기와 구글 드라이브에 그대로 남습니다)', '끊기'))) return
+      s.syncUrl = ''; s.lastSync = ''; await kvSet('syncBase', null); save('settings'); drawSync(page)
+    }
+    return
+  }
+  if (!s.syncKey) { s.syncKey = SY.newKey(); save('settings') }
+  box.innerHTML = `<p class="muted small">PC와 폰에서 같은 마감·일정·업무·메모·문구·연락처를 보려면 한 번만 준비하면 됩니다(약 5분, 구글 계정 필요). 자료는 <b>내 구글 드라이브</b>에만 저장됩니다.</p>
+    <ol class="steps small">
+      <li><button class="btn sm primary" data-code>① 코드 복사</button> (내 비밀 열쇠가 들어 있는 코드)</li>
+      <li><a href="https://script.google.com/home/projects/create" target="_blank" rel="noopener">② 구글 앱스크립트 새 프로젝트 열기 ↗</a> → 원래 있던 글을 지우고 <b>붙여넣기</b> → 💾 저장</li>
+      <li>오른쪽 위 <b>배포 → 새 배포</b> → 톱니(⚙)에서 <b>웹 앱</b> 선택</li>
+      <li><b>다음 사용자로서 실행: 나</b> · <b>액세스 권한: 모든 사용자</b> → <b>배포</b></li>
+      <li>권한 확인 창 → 내 계정 → (확인되지 않은 앱 화면이면 <b>고급 → 이동</b>) → <b>허용</b></li>
+      <li>나온 <b>웹 앱 URL</b>을 복사해 아래에 붙여 넣고 [연결]</li></ol>
+    <div class="row gap"><input class="inp grow" data-url placeholder="https://script.google.com/macros/s/…/exec"><button class="btn primary" data-connect>연결</button></div>
+    <p class="muted small">※ '모든 사용자'로 열어도 비밀 열쇠가 맞아야만 자료를 읽고 쓸 수 있습니다.</p>`
+  $('[data-code]', box).onclick = async () => { await copyText(SY.scriptCode(s.syncKey)); toast('코드를 복사했습니다. 앱스크립트 편집기에 붙여 넣으세요.', 4000) }
+  $('[data-connect]', box).onclick = async () => {
+    const url = $('[data-url]', box).value.trim()
+    if (!/^https:\/\/script\.google(usercontent)?\.com\/.+/.test(url)) return toast('웹 앱 URL(https://script.google.com/macros/s/…/exec)을 넣어 주세요.', 4000)
+    toast('연결 확인 중…')
+    try {
+      await SY.testConnection(url, s.syncKey)
+      s.syncUrl = url; await kvSet('syncBase', null); save('settings')
+      await SY.syncNow()
+      drawSync(page)
+      SY.showConnectQR()
+    } catch (e) { toast('연결하지 못했습니다: ' + e.message, 7000) }
+  }
+}
+
+// ---------------- 데스크앱 메모 사진 ----------------
+function legacyItems() {
+  const out = []
+  for (const k of ['deadlines', 'schedules', 'tasks', 'memos']) for (const it of state[k]) if ((it.images_legacy || []).length) out.push(it)
+  return out
+}
+function drawPhotos(page) {
+  const items = legacyItems()
+  const n = items.reduce((a, it) => a + it.images_legacy.length, 0)
+  const note = $('[data-photonote]', page), btn = $('[data-photos]', page)
+  note.textContent = n ? '옮겨 온 메모 가운데 사진 ' + n + '장이 아직 없습니다. 데스크앱 폴더의 compact_desk_images 폴더를 고르세요.' : '데스크앱 자료를 옮긴 뒤, 메모에 붙어 있던 사진도 가져올 수 있습니다(compact_desk_images 폴더).'
+  btn.onclick = async () => {
+    if (!legacyItems().length) return toast('먼저 데스크앱 자료(compact_desk_data.json)를 가져와 주세요.', 4000)
+    const files = await new Promise(res => { const i = document.createElement('input'); i.type = 'file'; i.multiple = true; i.webkitdirectory = true; i.onchange = () => res(Array.from(i.files || [])); i.click() })
+    if (!files.length) return
+    const map = new Map(files.map(f => [f.name, f]))
+    let done = 0, miss = 0
+    toast('사진을 넣는 중…', 3000)
+    for (const it of legacyItems()) {
+      const left = []
+      for (const name of it.images_legacy) {
+        const f = map.get(String(name).split(/[\\/]/).pop())
+        if (!f) { left.push(name); miss++; continue }
+        try {
+          const r = await shrinkImage(f, 1600, 0.85, false)
+          const key = 'img_web_' + newId('m')
+          await imgPut(key, r.blob)
+          it.images = (it.images || []).concat(key); done++
+        } catch (e) { left.push(name); miss++ }
+      }
+      if (left.length) it.images_legacy = left; else delete it.images_legacy
+    }
+    save('import')
+    toast('사진 ' + done + '장을 붙였습니다' + (miss ? ' · 못 찾은 사진 ' + miss + '장' : ''), 5000)
+    drawPhotos(page)
   }
 }

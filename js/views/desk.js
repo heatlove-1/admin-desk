@@ -165,7 +165,7 @@ export function renderHome(el) {
     <div class="hero"><div><div class="hero-date">${now.getFullYear()}. ${now.getMonth() + 1}. ${now.getDate()}.(${weekdayKo(now)})</div>
       <h2>${esc(nm ? nm + ' ' + (state.settings.userCall || '선생님') : '오늘')}, 무엇부터 할까요?</h2>
       <div class="stats"><span><b>${todaySc.length}</b>오늘 일정</span><span><b>${week.length}</b>7일 안 마감</span><span><b>${tasks.length}</b>할 일</span><span class="${overdue.length ? 'red' : ''}"><b>${overdue.length}</b>기한 지남</span></div></div>
-      <div class="hero-links">
+      <div class="hero-links pc-only">
         <button class="tile" data-go="gongmun"><span>📄</span><b>공문 작업실</b><small>AI 작성·수정·점검</small></button>
         <button class="tile" data-go="files"><span>🧰</span><b>파일 도구</b><small>용량 줄이기·PDF·합치기</small></button>
         <button class="tile" data-go="yeobi"><span>🚗</span><b>여비정산</b><small>출장문서 생성기</small></button>

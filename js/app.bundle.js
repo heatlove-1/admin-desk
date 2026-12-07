@@ -124,15 +124,15 @@
     return Array.from(root3.querySelectorAll(sel));
   }
   function h(html) {
-    const t = document.createElement("template");
-    t.innerHTML = html.trim();
-    return t.content.firstElementChild;
+    const t2 = document.createElement("template");
+    t2.innerHTML = html.trim();
+    return t2.content.firstElementChild;
   }
   function debounce(fn, ms) {
-    let t = null;
+    let t2 = null;
     return function(...a) {
-      clearTimeout(t);
-      t = setTimeout(() => fn.apply(this, a), ms);
+      clearTimeout(t2);
+      t2 = setTimeout(() => fn.apply(this, a), ms);
     };
   }
   function toast(msg, ms = 2200) {
@@ -326,7 +326,7 @@
   });
 
   // js/config.js
-  var APP, IS_DEMO, fullName, AVATAR_NAMES;
+  var APP, REPO, HELPER_EXE_URL, IS_DEMO, fullName, AVATAR_NAMES;
   var init_config = __esm({
     "js/config.js"() {
       APP = {
@@ -339,6 +339,14 @@
         insta: "@smartvibe_edu",
         instaUrl: "https://www.instagram.com/smartvibe_edu/"
       };
+      REPO = (() => {
+        if (/\.github\.io$/.test(location.hostname)) {
+          const seg = location.pathname.split("/").filter(Boolean)[0];
+          if (seg) return location.hostname.split(".")[0] + "/" + seg;
+        }
+        return "heatlove-1/admin-desk";
+      })();
+      HELPER_EXE_URL = "https://github.com/" + REPO + "/releases/latest/download/AD-Hangul-Helper.exe";
       IS_DEMO = new URLSearchParams(location.search).has("demo");
       fullName = () => APP.name + " · " + APP.sub;
       AVATAR_NAMES = { m: "바이브", f: "비비" };
@@ -391,11 +399,11 @@
   async function tx(store, mode, fn) {
     const d = await db();
     return new Promise((res, rej) => {
-      const t = d.transaction(store, mode);
-      const s = t.objectStore(store);
+      const t2 = d.transaction(store, mode);
+      const s = t2.objectStore(store);
       const out = fn(s);
-      t.oncomplete = () => res(out && out.result !== void 0 ? out.result : out);
-      t.onerror = () => rej(t.error);
+      t2.oncomplete = () => res(out && out.result !== void 0 ? out.result : out);
+      t2.onerror = () => rej(t2.error);
     });
   }
   function onChange(fn) {
@@ -483,7 +491,11 @@
       const o = { ...it };
       if (!o.id) o.id = newId(k.slice(0, 2));
       if (o.images && !Array.isArray(o.images)) o.images = [];
-      if (Array.isArray(o.images)) o.images = o.images.filter((n) => String(n).startsWith("img_web_"));
+      if (Array.isArray(o.images)) {
+        const legacy = o.images.filter((n) => !String(n).startsWith("img_web_"));
+        o.images = o.images.filter((n) => String(n).startsWith("img_web_"));
+        if (legacy.length) o.images_legacy = legacy;
+      }
       return o;
     };
     for (const k of DATA_KEYS) {
@@ -585,8 +597,10 @@
         gcalOn: false,
         compressMaxSide: 1600,
         compressQuality: 0.75,
+        compressTargetMB: 10,
         aiLinks: true
       };
+      if (/Android|iPhone|Mobile/i.test(navigator.userAgent || "")) DEFAULT_SETTINGS.avatarOn = false;
       state = {
         deadlines: [],
         schedules: [],
@@ -626,13 +640,13 @@
     T("forest", "포레스트", true, "#141c17", "#1b2620", "#22312a", "#e2efe6", "#93a89b", "#41b97a", "#73d49f", "#2d3f35", "#e8b84b", "#4fd18b", "#ef6a6a")
   ];
   function applyTheme() {
-    const t = THEMES.find((x) => x.key === state.settings.theme) || THEMES[0];
+    const t2 = THEMES.find((x) => x.key === state.settings.theme) || THEMES[0];
     const r = document.documentElement.style;
-    for (const k of ["bg", "panel", "card", "fg", "sub", "accent", "accent2", "border", "warn", "ok", "danger"]) r.setProperty("--" + k, t[k]);
+    for (const k of ["bg", "panel", "card", "fg", "sub", "accent", "accent2", "border", "warn", "ok", "danger"]) r.setProperty("--" + k, t2[k]);
     r.setProperty("--fs", (state.settings.fontSize || 15) + "px");
-    document.documentElement.classList.toggle("dark", t.dark);
+    document.documentElement.classList.toggle("dark", t2.dark);
     const meta = document.querySelector("meta[name=theme-color]");
-    if (meta) meta.content = t.panel;
+    if (meta) meta.content = t2.panel;
   }
 
   // js/avatar.js
@@ -655,7 +669,7 @@
     return '<hp:p id="0" paraPrIDRef="' + al + '" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="' + ch + '"><hp:t>' + xesc(text2) + "</hp:t></hp:run>" + LSEG + "</hp:p>";
   }
   function cell(txt, col, row2, w, head) {
-    return '<hp:tc name="" header="' + (head ? 1 : 0) + '" hasMargin="0" protect="0" editable="0" dirty="0" borderFillIDRef="' + (head ? 4 : 3) + '"><hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="CENTER" linkListIDRef="0" linkListNextIDRef="0" textWidth="0" textHeight="0" hasTextRef="0" hasNumRef="0">' + String(txt).split("<br>").map((t) => para(t.trim(), head ? CH.th : CH.td, AL.center)).join("") + '</hp:subList><hp:cellAddr colAddr="' + col + '" rowAddr="' + row2 + '"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="' + w + '" height="1400"/><hp:cellMargin left="283" right="283" top="141" bottom="141"/></hp:tc>';
+    return '<hp:tc name="" header="' + (head ? 1 : 0) + '" hasMargin="0" protect="0" editable="0" dirty="0" borderFillIDRef="' + (head ? 4 : 3) + '"><hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="CENTER" linkListIDRef="0" linkListNextIDRef="0" textWidth="0" textHeight="0" hasTextRef="0" hasNumRef="0">' + String(txt).split("<br>").map((t2) => para(t2.trim(), head ? CH.th : CH.td, AL.center)).join("") + '</hp:subList><hp:cellAddr colAddr="' + col + '" rowAddr="' + row2 + '"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="' + w + '" height="1400"/><hp:cellMargin left="283" right="283" top="141" bottom="141"/></hp:tc>';
   }
   var TBL = 1;
   function table(rows) {
@@ -702,8 +716,8 @@
     return '<hh:paraPr id="' + id + '" tabPrIDRef="0" condense="0" fontLineHeight="0" snapToGrid="1" suppressLineNumbers="0" checked="0"><hh:align horizontal="' + align + '" vertical="BASELINE"/><hh:heading type="NONE" idRef="0" level="0"/><hh:breakSetting breakLatinWord="KEEP_WORD" breakNonLatinWord="BREAK_WORD" widowOrphan="0" keepWithNext="0" keepLines="0" pageBreakBefore="0" lineWrap="BREAK"/><hh:margin><hc:intent value="0" unit="HWPUNIT"/><hc:left value="0" unit="HWPUNIT"/><hc:right value="0" unit="HWPUNIT"/><hc:prev value="' + prev + '" unit="HWPUNIT"/><hc:next value="0" unit="HWPUNIT"/></hh:margin><hh:lineSpacing type="PERCENT" value="160" unit="HWPUNIT"/><hh:border borderFillIDRef="1" offsetLeft="0" offsetRight="0" offsetTop="0" offsetBottom="0" connect="0" ignoreMargin="0"/></hh:paraPr>';
   }
   function borderFill(id, solid, fill) {
-    const t = solid ? "SOLID" : "NONE", w = solid ? "0.12 mm" : "0.1 mm";
-    return '<hh:borderFill id="' + id + '" threeD="0" shadow="0" centerLine="NONE" breakCellSeparateLine="0"><hh:slash type="NONE" Crooked="0" isCounter="0"/><hh:backSlash type="NONE" Crooked="0" isCounter="0"/>' + ["left", "right", "top", "bottom"].map((s) => "<hh:" + s + 'Border type="' + t + '" width="' + w + '" color="#000000"/>').join("") + '<hh:diagonal type="SOLID" width="0.1 mm" color="#000000"/>' + (fill ? '<hc:fillBrush><hc:winBrush faceColor="' + fill + '" hatchColor="#999999" alpha="0"/></hc:fillBrush>' : "") + "</hh:borderFill>";
+    const t2 = solid ? "SOLID" : "NONE", w = solid ? "0.12 mm" : "0.1 mm";
+    return '<hh:borderFill id="' + id + '" threeD="0" shadow="0" centerLine="NONE" breakCellSeparateLine="0"><hh:slash type="NONE" Crooked="0" isCounter="0"/><hh:backSlash type="NONE" Crooked="0" isCounter="0"/>' + ["left", "right", "top", "bottom"].map((s) => "<hh:" + s + 'Border type="' + t2 + '" width="' + w + '" color="#000000"/>').join("") + '<hh:diagonal type="SOLID" width="0.1 mm" color="#000000"/>' + (fill ? '<hc:fillBrush><hc:winBrush faceColor="' + fill + '" hatchColor="#999999" alpha="0"/></hc:fillBrush>' : "") + "</hh:borderFill>";
   }
   function header() {
     return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<hh:head xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core" version="1.4" secCnt="1"><hh:beginNum page="1" footnote="1" endnote="1" pic="1" tbl="1" equation="1"/><hh:refList>' + fontfaces() + '<hh:borderFills itemCnt="4">' + borderFill(1, false) + borderFill(2, true) + borderFill(3, true) + borderFill(4, true, "#EFEFEF") + '</hh:borderFills><hh:charProperties itemCnt="6">' + charPr(0, 1200, false) + charPr(1, 1200, true) + charPr(2, 1700, true) + charPr(3, 1e3, false) + charPr(4, 1100, true) + charPr(5, 1100, false) + '</hh:charProperties><hh:tabProperties itemCnt="1"><hh:tabPr id="0" autoTabLeft="0" autoTabRight="0"/></hh:tabProperties><hh:paraProperties itemCnt="5">' + paraPr(0, "JUSTIFY") + paraPr(1, "CENTER") + paraPr(2, "RIGHT") + paraPr(3, "CENTER", 600) + paraPr(4, "LEFT") + '</hh:paraProperties><hh:styles itemCnt="1"><hh:style id="0" type="PARA" name="바탕글" engName="Normal" paraPrIDRef="0" charPrIDRef="0" nextStyleIDRef="0" langID="1042" lockForm="0"/></hh:styles></hh:refList></hh:head>';
@@ -839,7 +853,7 @@
       i++;
       if (opt.onProgress) opt.onProgress("그림 " + i + "/" + names.length + " 처리 중");
       const data = await zip.file(name).async("uint8array");
-      if (data.length < 40 * 1024) continue;
+      if (data.length < (opt.minBytes || 40 * 1024)) continue;
       const ext = extOf(name);
       const mime = ext === "png" ? "image/png" : ext === "bmp" ? "image/bmp" : "image/jpeg";
       const src2 = new Blob([data], { type: mime });
@@ -942,6 +956,7 @@
 
   // js/helper.js
   init_store();
+  init_config();
   var base = () => "http://127.0.0.1:" + (state.settings.helperPort || 8765);
   var cache = { at: 0, info: null };
   async function ping(force = false) {
@@ -949,9 +964,9 @@
     let info = null;
     try {
       const ctl = new AbortController();
-      const t = setTimeout(() => ctl.abort(), 1500);
+      const t2 = setTimeout(() => ctl.abort(), 1500);
       const r = await fetch(base() + "/ping", { signal: ctl.signal });
-      clearTimeout(t);
+      clearTimeout(t2);
       if (r.ok) info = await r.json();
     } catch (e) {
       info = null;
@@ -1005,12 +1020,29 @@
     if (!r.ok) throw await err(r);
     return (await r.json()).text || "";
   }
-  var HELPER_HELP = `한글(HWP) 파일을 PDF로 바꾸거나, HWP 파일을 줄이거나 한글로 합치려면 내 PC에서 '한글 도우미'를 켜 두어야 합니다.
-1) 저장소의 helper 폴더에서 hangul_helper.py 를 내려받습니다(또는 exe 로 만든 파일).
-2) 명령 프롬프트에서  python -m pip install pywin32  를 한 번 실행합니다.
-3) hangul_helper_실행.bat 을 더블클릭해 켜 둡니다(검은 창을 닫으면 꺼집니다).
-4) 처음 연결할 때 브라우저가 '로컬 네트워크 기기 접근'을 물으면 [허용]을 누릅니다.
-※ 파일은 인터넷으로 나가지 않고 내 PC 안(127.0.0.1)에서만 오갑니다.`;
+  async function setAutostart(on) {
+    const r = await fetch(base() + "/autostart?on=" + (on ? 1 : 0));
+    if (!r.ok) throw await err(r);
+    cache.at = 0;
+    return (await r.json()).autostart;
+  }
+  async function quit() {
+    try {
+      await fetch(base() + "/quit");
+    } catch (e) {
+    }
+    cache = { at: 0, info: null };
+  }
+  var HELPER_HELP = `※ 꼭 켜야 하는 건 아닙니다. HWPX 파일 줄이기·합치기, PDF·이미지 합치기는 도우미 없이 됩니다.
+한글 도우미가 필요한 경우: HWP 파일 줄이기 · 한글 → PDF 변환 · HWP 파일 합치기 · 양식이 다른 HWPX 합치기
+(한글에서 [다른 이름으로 저장 → HWPX]로 저장해 쓰면 HWP도 도우미 없이 처리됩니다.)
+
+켜는 방법(윈도우 + 한컴오피스 한글 PC)
+1) [⬇ 한글 도우미 받기]로 AD-Hangul-Helper.exe 를 받아 더블클릭합니다. (설치 과정 없음)
+2) Windows가 'PC 보호' 화면을 띄우면 [추가 정보] → [실행]을 누릅니다.
+3) 처음 켤 때 '컴퓨터 켤 때 자동으로 같이 켤까요?'에 [예]를 누르면 다음부터 신경 쓸 필요가 없습니다.
+4) 브라우저가 '로컬 네트워크 기기 접근'을 물으면 [허용]을 누릅니다.
+※ 화면에 창 없이 뒤에서 일합니다. 파일은 인터넷으로 나가지 않고 내 PC 안(127.0.0.1)에서만 오갑니다.`;
 
   // js/filetools.js
   init_store();
@@ -1026,10 +1058,10 @@
   var TYPE_LABEL = { hwp: "한글(HWP)", hwpx: "한글(HWPX)", pdf: "PDF", img: "이미지", etc: "기타" };
   function actionsFor(files2) {
     const ts = files2.map(ftype);
-    const all = (t) => ts.every((x) => t.includes(x));
-    const any = (t) => ts.some((x) => t.includes(x));
+    const all = (t2) => ts.every((x) => t2.includes(x));
+    const any = (t2) => ts.some((x) => t2.includes(x));
     const out = [];
-    if (any(["hwp", "hwpx"])) out.push({ key: "compress", icon: "🗜", label: "한글 파일 용량 줄이기", desc: "문서 속 그림을 줄여 용량을 낮춥니다" + (any(["hwp"]) ? " (HWP는 한글 도우미 필요)" : ""), need: all(["hwp"]) });
+    if (any(["hwp", "hwpx"])) out.push({ key: "compress", icon: "🗜", label: "한글 파일 용량 줄이기", desc: (state.settings.compressTargetMB ? state.settings.compressTargetMB + "MB 이하가 될 때까지 사진을 줄입니다" : "문서 속 사진을 줄여 용량을 낮춥니다") + (any(["hwp"]) ? " (HWP는 한글 도우미 필요)" : ""), need: all(["hwp"]) });
     if (any(["hwp", "hwpx"]) || any(["img"])) out.push({ key: "pdf", icon: "📕", label: "PDF로 변환", desc: any(["hwp", "hwpx"]) ? "한글 파일 → PDF (한글 도우미 필요)" + (any(["img"]) ? ", 이미지 → PDF" : "") : "이미지를 PDF로", need: any(["hwp", "hwpx"]) });
     if (files2.length >= 2 && all(["pdf", "img"])) out.push({ key: "mergePdf", icon: "📎", label: "PDF 하나로 합치기", desc: "PDF·이미지를 고른 순서대로 이어 붙입니다" });
     if (files2.length >= 2 && all(["hwpx"])) out.push({ key: "mergeHwpx", icon: "🧩", label: "한글(HWPX) 하나로 합치기", desc: "같은 양식 파일은 바로, 양식이 다르면 한글 도우미로 합칩니다" });
@@ -1124,7 +1156,7 @@
     body.appendChild(acts);
     const prog = h('<div class="prog muted"></div>');
     body.appendChild(prog);
-    body.appendChild(h('<p class="muted small">' + (info ? "🟢 한글 도우미 연결됨" : '⚪ 한글 도우미 꺼짐 — HWP 처리·PDF 변환은 도우미를 켜야 합니다. <a href="#" data-help>켜는 방법</a>') + "</p>"));
+    body.appendChild(h('<p class="muted small">' + (info ? "🟢 한글 도우미 연결됨" : '⚪ 한글 도우미 꺼짐 — HWP 처리·PDF 변환은 도우미가 필요합니다. <a href="' + HELPER_EXE_URL + '">⬇ 도우미 받기</a> · <a href="#" data-help>켜는 방법</a>') + "</p>"));
     const help = $("[data-help]", body);
     if (help) help.onclick = (e) => {
       e.preventDefault();
@@ -1132,8 +1164,8 @@
     };
     const p = openModal({ title: "파일로 무엇을 할까요?", body, wide: true, buttons: [{ label: "닫기", value: null }] });
     if (preset) setTimeout(() => {
-      const t = actionsFor(files2).findIndex((a) => a.key === preset);
-      if (t >= 0) acts.children[t].click();
+      const t2 = actionsFor(files2).findIndex((a) => a.key === preset);
+      if (t2 >= 0) acts.children[t2].click();
     }, 50);
     return p;
   }
@@ -1181,18 +1213,46 @@
     }
     return new Blob([await out.save()], { type: "application/pdf" });
   }
-  async function compressOne(f, note) {
-    const opt = { maxSide: state.settings.compressMaxSide || 1600, quality: state.settings.compressQuality || 0.75, onProgress: (m) => note(f.name + " · " + m) };
-    if (ftype(f) === "hwpx") {
-      const r2 = await compressHwpx(await f.arrayBuffer(), opt);
-      return { blob: r2.blob, name: baseName(f.name) + "_압축.hwpx", before: f.size, after: r2.blob.size, changed: r2.changed };
+  var STEPS = [[2e3, 0.82, 60], [1600, 0.75, 40], [1400, 0.7, 30], [1200, 0.65, 20], [1e3, 0.6, 15], [850, 0.55, 10], [700, 0.5, 8]];
+  function targetBytes() {
+    const mb = +state.settings.compressTargetMB || 0;
+    return mb ? mb * 1e3 * 1e3 * 0.97 : 0;
+  }
+  async function shrinkToTarget(buf, label, note, target) {
+    const base2 = { maxSide: state.settings.compressMaxSide || 1600, quality: state.settings.compressQuality || 0.75 };
+    if (!target) return compressHwpx(buf, { ...base2, onProgress: (m) => note(label + " · " + m) });
+    let last = null;
+    for (let i = 0; i < STEPS.length; i++) {
+      const [maxSide, quality, kb] = STEPS[i];
+      note(label + " · " + (i + 1) + "단계(사진 " + maxSide + "px) 줄이는 중…");
+      last = await compressHwpx(buf, { maxSide, quality, minBytes: kb * 1024, onProgress: (m) => note(label + " · " + (i + 1) + "단계 " + m) });
+      last.step = i + 1;
+      last.maxSide = maxSide;
+      if (last.blob.size <= target) return last;
     }
+    last.missed = true;
+    return last;
+  }
+  async function compressOne(f, note) {
+    const target = targetBytes();
+    if (ftype(f) === "hwpx") {
+      if (target && f.size <= target) return { blob: f, name: f.name, before: f.size, after: f.size, changed: 0, already: true };
+      const r2 = await shrinkToTarget(await f.arrayBuffer(), f.name, note, target);
+      return { blob: r2.blob, name: baseName(f.name) + "_압축.hwpx", before: f.size, after: r2.blob.size, changed: r2.changed, step: r2.step, maxSide: r2.maxSide, missed: r2.missed };
+    }
+    if (target && f.size <= target) return { blob: f, name: f.name, before: f.size, after: f.size, changed: 0, already: true };
     note(f.name + " · HWPX로 바꾸는 중");
     const x = await convert(f, "hwpx");
-    const r = await compressHwpx(await x.blob.arrayBuffer(), opt);
-    note(f.name + " · 다시 HWP로 저장 중");
-    const back = await convert(new File([r.blob], baseName(f.name) + ".hwpx"), "hwp");
-    return { blob: back.blob, name: baseName(f.name) + "_압축.hwp", before: f.size, after: back.blob.size, changed: r.changed };
+    const xb = await x.blob.arrayBuffer();
+    let goal = target ? target * 0.92 : 0, r = null, back = null;
+    for (let tries = 0; tries < 3; tries++) {
+      r = await shrinkToTarget(xb, f.name, note, goal);
+      note(f.name + " · 다시 HWP로 저장 중");
+      back = await convert(new File([r.blob], baseName(f.name) + ".hwpx"), "hwp");
+      if (!target || back.blob.size <= target || r.missed) break;
+      goal *= 0.85;
+    }
+    return { blob: back.blob, name: baseName(f.name) + "_압축.hwp", before: f.size, after: back.blob.size, changed: r.changed, step: r.step, maxSide: r.maxSide, missed: target && back.blob.size > target };
   }
   async function runAction(key, files2, note = () => {
   }) {
@@ -1205,7 +1265,12 @@
           continue;
         }
         const r = await compressOne(f, note);
-        lines2.push(f.name + ": " + fmtBytes(r.before) + " → " + fmtBytes(r.after) + (r.changed ? " (그림 " + r.changed + "장 줄임)" : " (줄일 그림 없음)"));
+        const mb = state.settings.compressTargetMB;
+        if (r.already) {
+          lines2.push("✅ " + f.name + ": 이미 " + fmtBytes(r.before) + " — " + mb + "MB 이하라 줄이지 않았습니다");
+          continue;
+        }
+        lines2.push((r.missed ? "⚠ " : "✅ ") + f.name + ": " + fmtBytes(r.before) + " → " + fmtBytes(r.after) + (r.changed ? " (그림 " + r.changed + "장" + (r.step ? ", " + r.step + "단계·사진 " + r.maxSide + "px" : "") + ")" : " (줄일 그림 없음)") + (r.missed ? "\n   → 그림을 가장 많이 줄여도 " + mb + "MB를 넘습니다. 글·표·붙여 넣은 엑셀 개체가 큰 문서일 수 있어요. 문서를 둘로 나누거나 PDF로 바꿔 보세요." : ""));
         if (r.after < r.before) outs.push(r);
       }
       note(lines2.join("\n"));
@@ -1266,12 +1331,12 @@
     if (key === "mergeMixed") {
       const items = [];
       for (const f of files2) {
-        const t = ftype(f);
-        if (t === "hwp" || t === "hwpx") {
+        const t2 = ftype(f);
+        if (t2 === "hwp" || t2 === "hwpx") {
           note(f.name + " → PDF");
           const r = await convert(f, "pdf");
           items.push({ kind: "pdf", file: new File([r.blob], baseName(f.name) + ".pdf") });
-        } else items.push({ kind: t === "pdf" ? "pdf" : "img", file: f });
+        } else items.push({ kind: t2 === "pdf" ? "pdf" : "img", file: f });
       }
       note("PDF 합치는 중…");
       download(await pdfFrom(items), "합친문서_" + files2.length + "개.pdf");
@@ -1323,15 +1388,19 @@
     <div class="page-head"><h2>🧰 파일 도구</h2><p class="muted">한글 용량 줄이기 · PDF 변환 · 파일 합치기. 화면 오른쪽 아래 아바타에 파일을 끌어 놓아도 됩니다.</p></div>
     <div class="drop big" tabindex="0"><div class="drop-icon">📂</div><b>여기에 파일을 끌어 놓거나 눌러서 고르세요</b><span class="muted small">HWP · HWPX · PDF · 이미지 (여러 개 가능)</span></div>
     <div class="grid3">
-      <div class="card"><h3>🗜 한글 용량 줄이기</h3><p class="muted small">문서 속 사진을 긴 변 <b data-ms></b>px로 줄이고 JPG로 바꿉니다. 글·표·서식은 그대로입니다. HWPX는 브라우저에서 바로, HWP는 한글 도우미를 거칩니다.</p>
+      <div class="card"><h3>🗜 한글 용량 줄이기</h3><p class="muted small">문서 속 사진만 줄이고 글·표·서식은 그대로 둡니다. <b>목표 용량</b>을 정하면 그 안에 들어올 때까지 단계적으로 더 줄입니다. HWPX는 브라우저에서 바로, HWP는 한글 도우미를 거칩니다.</p>
+        <label class="lbl">목표 용량</label><select class="inp" data-target><option value="10">10MB 이하 (공문 붙임)</option><option value="5">5MB 이하</option><option value="3">3MB 이하</option><option value="0">목표 없음 — 아래 설정대로 한 번</option></select>
+        <div data-manual><p class="muted small">목표 없음일 때: 사진 긴 변 <b data-ms></b>px</p>
         <label class="lbl">사진 최대 크기</label><select class="inp" data-maxside><option>1200</option><option>1600</option><option>2000</option><option>2400</option></select>
-        <label class="lbl">사진 품질</label><select class="inp" data-q><option value="0.6">보통(작게)</option><option value="0.75">좋음</option><option value="0.85">아주 좋음</option></select></div>
+        <label class="lbl">사진 품질</label><select class="inp" data-q><option value="0.6">보통(작게)</option><option value="0.75">좋음</option><option value="0.85">아주 좋음</option></select></div></div>
       <div class="card"><h3>📕 PDF 변환</h3><p class="muted small">한글(HWP·HWPX) → PDF는 내 PC의 한글이 변환합니다(한글 도우미). 이미지 → PDF는 브라우저에서 바로 만듭니다.</p></div>
       <div class="card"><h3>🧩 파일 합치기</h3><p class="muted small">PDF·이미지 → PDF 하나. 같은 양식으로 만든 HWPX 여러 개(정산보고서 등)는 브라우저에서 바로 합치고, HWP나 양식이 다른 파일은 한글 도우미가 쪽 나눔으로 이어 붙입니다.</p></div>
     </div>
     <div class="card"><h3>🔌 한글 도우미 <span data-st class="pill">확인 중…</span></h3>
       <p class="muted small pre">${esc(HELPER_HELP)}</p>
-      <div class="row gap"><button class="btn" data-recheck>다시 확인</button><label class="lbl inline">포트</label><input class="inp" style="width:90px" data-port></div>
+      <div class="row gap wrap"><a class="btn primary" data-dl href="${HELPER_EXE_URL}">⬇ 한글 도우미 받기 (Windows)</a><button class="btn" data-recheck>다시 확인</button>
+        <button class="btn" data-auto hidden></button><button class="btn ghost" data-quit hidden>도우미 끄기</button>
+        <span class="grow"></span><label class="lbl inline">포트</label><input class="inp" style="width:90px" data-port></div>
     </div>
   </div>`);
     root3.appendChild(el);
@@ -1347,6 +1416,15 @@
     q.value = String(state.settings.compressQuality);
     q.onchange = () => {
       state.settings.compressQuality = +q.value;
+      Promise.resolve().then(() => (init_store(), store_exports)).then((s) => s.save("settings"));
+    };
+    const tg = $("[data-target]", el);
+    tg.value = String(state.settings.compressTargetMB ?? 10);
+    const man = $("[data-manual]", el);
+    man.hidden = +tg.value > 0;
+    tg.onchange = () => {
+      state.settings.compressTargetMB = +tg.value;
+      man.hidden = +tg.value > 0;
       Promise.resolve().then(() => (init_store(), store_exports)).then((s) => s.save("settings"));
     };
     const port = $("[data-port]", el);
@@ -1379,6 +1457,26 @@
       const i = await ping(true);
       st.textContent = i ? "연결됨 (v" + i.version + (i.pywin32 ? "" : ", pywin32 없음") + ")" : "꺼짐";
       st.className = "pill " + (i ? "ok" : "off");
+      const au = $("[data-auto]", el), qt = $("[data-quit]", el);
+      au.hidden = qt.hidden = !i;
+      $("[data-dl]", el).classList.toggle("primary", !i);
+      if (i) {
+        au.textContent = i.autostart ? "✅ 켤 때 자동 실행 중 (끄기)" : "컴퓨터 켤 때 자동 실행 켜기";
+        au.onclick = async () => {
+          try {
+            await setAutostart(!i.autostart);
+            toast(i.autostart ? "자동 실행을 껐습니다." : "다음부터 컴퓨터를 켜면 도우미도 같이 켜집니다.");
+            check();
+          } catch (e) {
+            toast(e.message, 5e3);
+          }
+        };
+        qt.onclick = async () => {
+          await quit();
+          toast("도우미를 껐습니다.");
+          setTimeout(check, 800);
+        };
+      }
     };
     $("[data-recheck]", el).onclick = check;
     check();
@@ -1518,8 +1616,8 @@
     }
     throw last || new AIError("AI 호출에 실패했습니다.");
   }
-  function textPart(t) {
-    return { text: t };
+  function textPart(t2) {
+    return { text: t2 };
   }
   function dataPart(mime, b64) {
     return { inline_data: { mime_type: mime, data: b64 } };
@@ -1656,10 +1754,10 @@
         say("파일 " + files2.length + "개를 받았어요. 무엇을 할까요?", 4);
         openFileActions(files2);
       } else {
-        const t = e.dataTransfer.getData("text/plain");
-        if (t && t.trim()) {
+        const t2 = e.dataTransfer.getData("text/plain");
+        if (t2 && t2.trim()) {
           setExpr("note", 2e3);
-          window.dispatchEvent(new CustomEvent("desk:paste", { detail: t }));
+          window.dispatchEvent(new CustomEvent("desk:paste", { detail: t2 }));
         }
       }
     });
@@ -1730,18 +1828,18 @@
     setExpr(Math.random() < 0.5 ? "point" : "normal_t", Math.min(3e3, sec * 1e3));
   }
   function counts() {
-    const t = todayStr(), today = /* @__PURE__ */ new Date();
+    const t2 = todayStr(), today = /* @__PURE__ */ new Date();
     const live2 = (a) => a.filter((x) => !x.done && !x.hidden);
     const dl = live2(state.deadlines), sc = live2(state.schedules), tk = live2(state.tasks);
     return {
-      overdue: dl.filter((x) => x.date && x.date < t).length + tk.filter((x) => x.date && x.date < t).length,
-      todayDl: dl.filter((x) => x.date === t),
-      todaySc: sc.filter((x) => x.date === t || x.end_date && x.date <= t && t <= x.end_date),
+      overdue: dl.filter((x) => x.date && x.date < t2).length + tk.filter((x) => x.date && x.date < t2).length,
+      todayDl: dl.filter((x) => x.date === t2),
+      todaySc: sc.filter((x) => x.date === t2 || x.end_date && x.date <= t2 && t2 <= x.end_date),
       soon: dl.filter((x) => {
         const d = parseDate(x.date);
         return d && diffDays(d, today) > 0 && diffDays(d, today) <= 3;
       }),
-      tasks: tk.filter((x) => !x.date || x.date <= t)
+      tasks: tk.filter((x) => !x.date || x.date <= t2)
     };
   }
   function greet() {
@@ -1775,8 +1873,8 @@
   function openPanel() {
     closePanel();
     const c = counts();
-    const t = todayStr();
-    const overdue = state.deadlines.concat(state.tasks).filter((x) => !x.done && !x.hidden && x.date && x.date < t);
+    const t2 = todayStr();
+    const overdue = state.deadlines.concat(state.tasks).filter((x) => !x.done && !x.hidden && x.date && x.date < t2);
     panel = h(`<div class="av-panel">
     <div class="av-head"><img src="${src("wave")}" alt=""><div><b>${esc(avatarName())}</b><small>${esc(call())}의 오늘</small></div><button class="icon-btn" data-x>✕</button></div>
     <div class="av-body">
@@ -1967,12 +2065,12 @@
   }
   var monIdx = (d) => (d.getDay() + 6) % 7;
   function extractDates(text2) {
-    const t = String(text2 || "");
+    const t2 = String(text2 || "");
     const today = /* @__PURE__ */ new Date();
     today.setHours(0, 0, 0, 0);
     const cands = [];
     const blank = (m2) => " ".repeat(m2.length);
-    let masked = t.replace(/(관련|근거|호|제)\s*[:：]?[^\n]{0,40}?\(\s*\d{4}\s*[.\-]\s*\d{1,2}\s*[.\-]\s*\d{1,2}\s*\.?\s*\)/g, blank);
+    let masked = t2.replace(/(관련|근거|호|제)\s*[:：]?[^\n]{0,40}?\(\s*\d{4}\s*[.\-]\s*\d{1,2}\s*[.\-]\s*\d{1,2}\s*\.?\s*\)/g, blank);
     masked = masked.replace(/[가-힣A-Za-z]+\s*-\s*\d+\s*\(\s*\d{4}[.\-]\d{1,2}[.\-]\d{1,2}\.?\s*\)/g, blank);
     const add = (d, score, pos) => {
       if (d) cands.push({ d, score, pos });
@@ -2026,7 +2124,7 @@
       else add(new Date(base2.getFullYear(), base2.getMonth(), 15), 45, m.index);
     }
     let tm = "";
-    m = /(오전|오후|아침|저녁|밤)?\s*(\d{1,2})\s*(?::|시(?!간))\s*(\d{1,2})?\s*분?/.exec(t);
+    m = /(오전|오후|아침|저녁|밤)?\s*(\d{1,2})\s*(?::|시(?!간))\s*(\d{1,2})?\s*분?/.exec(t2);
     if (m) {
       let hh = +m[2];
       const mm = +(m[3] || 0);
@@ -2040,10 +2138,10 @@
     return { date: ymd(cands[0].d), time: tm };
   }
   function extractPlace(text2) {
-    const t = String(text2 || "");
+    const t2 = String(text2 || "");
     let m;
     const re = /([가-힣A-Za-z0-9\s()\-]{2,30}?)\s*(?:에서|에서요|에서 개최|에서 실시)/g;
-    while (m = re.exec(t)) {
+    while (m = re.exec(t2)) {
       let c = norm(m[1]);
       c = c.replace(/^.*?(?:일시|시간|장소)\s*[:：]\s*/, "");
       c = c.split("\n").pop().trim();
@@ -2052,13 +2150,13 @@
       c = c.replace(/^\s*\d{1,4}\s*[.\-/년월일]+\s*/, "").replace(/^\s*\(?[월화수목금토일]\)?\s*/, "").trim();
       if (c.length >= 2 && c.length <= 28 && PLACE_SUFFIX.some((s) => c.endsWith(s))) return c;
     }
-    m = /(?:장소|위치|회의장소|개최장소)\s*[:：]\s*([^\n]{2,40})/.exec(t);
+    m = /(?:장소|위치|회의장소|개최장소)\s*[:：]\s*([^\n]{2,40})/.exec(t2);
     if (m) {
       const c = cleanTitle(m[1]).split(/\s{2,}|\(/)[0].trim();
       if (c) return c.slice(0, 30);
     }
     const re3 = new RegExp("([가-힣A-Za-z0-9]+(?:\\s[가-힣A-Za-z0-9]+){0,3}?(?:" + PLACE_SUFFIX.join("|") + "))", "g");
-    while (m = re3.exec(t)) {
+    while (m = re3.exec(t2)) {
       const c = norm(m[1]);
       if (ORG_SUFFIX.some((s) => c.endsWith(s)) && !["회의실", "대회의실", "강당", "센터", "회관"].some((p) => c.endsWith(p))) continue;
       if (c.length >= 3 && c.length <= 28) return c;
@@ -2090,21 +2188,21 @@
     return s.replace(/\s+/g, " ").replace(/^[ .,·]+|[ .,·]+$/g, "");
   }
   function extractTitle(text2) {
-    const t = String(text2 || "");
-    let m = /(?:^|\n)\s*(?:제\s*목|건\s*명|과제명|사업명|공고명)\s*[:：]\s*([^\n]{2,80})/.exec(t);
+    const t2 = String(text2 || "");
+    let m = /(?:^|\n)\s*(?:제\s*목|건\s*명|과제명|사업명|공고명)\s*[:：]\s*([^\n]{2,80})/.exec(t2);
     if (m) {
       const v = cleanTitle(m[1]);
       if (v) return v.slice(0, 70);
     }
     for (const re of [/【\s*([^】\n]{3,70})\s*】/, /\[\s*([^\]\n]{3,70})\s*\]/, /〔\s*([^〕\n]{3,70})\s*〕/, /<\s*([^>\n]{3,70})\s*>/]) {
-      m = re.exec(t);
+      m = re.exec(t2);
       if (m) {
         const v = cleanTitle(m[1]);
         if (v && !/^\d+$/.test(v)) return v.slice(0, 70);
       }
     }
-    const ss = sentences(t);
-    if (!ss.length) return clip(t, 40);
+    const ss = sentences(t2);
+    if (!ss.length) return clip(t2, 40);
     let best = "", bestSc = -999;
     ss.forEach((s, i) => {
       const raw = cleanTitle(s);
@@ -2132,33 +2230,33 @@
     return out.slice(0, 70);
   }
   function classify(text2) {
-    const t = String(text2 || "");
-    let d = KW_DEADLINE.filter((k2) => t.includes(k2)).length * 3;
-    let s = KW_SCHEDULE.filter((k2) => t.includes(k2)).length * 3;
-    const k = KW_TASK.filter((x) => t.includes(x)).length * 2;
-    if (/까지\s*(제출|회신|보고|송부|납부|신청|완료)/.test(t)) d += 12;
-    if (/(제출|회신|납부)\s*기한/.test(t)) d += 10;
-    if (/(일시|시간)\s*[:：]/.test(t) && /(장소)\s*[:：]/.test(t)) s += 12;
-    if (/(개최|실시)(하오니|합니다|예정)/.test(t)) s += 8;
-    if (t.trim().length <= 18 && d + s + k === 0) return "메모";
+    const t2 = String(text2 || "");
+    let d = KW_DEADLINE.filter((k2) => t2.includes(k2)).length * 3;
+    let s = KW_SCHEDULE.filter((k2) => t2.includes(k2)).length * 3;
+    const k = KW_TASK.filter((x) => t2.includes(x)).length * 2;
+    if (/까지\s*(제출|회신|보고|송부|납부|신청|완료)/.test(t2)) d += 12;
+    if (/(제출|회신|납부)\s*기한/.test(t2)) d += 10;
+    if (/(일시|시간)\s*[:：]/.test(t2) && /(장소)\s*[:：]/.test(t2)) s += 12;
+    if (/(개최|실시)(하오니|합니다|예정)/.test(t2)) s += 8;
+    if (t2.trim().length <= 18 && d + s + k === 0) return "메모";
     const best = [["마감", d], ["일정", s], ["업무", k]].sort((a, b) => b[1] - a[1])[0];
     return best[1] <= 0 ? "메모" : best[0];
   }
   function guessPrio(text2) {
-    const t = String(text2 || "");
-    if (KW_URGENT.some((k) => t.includes(k))) return "긴급";
-    if (KW_HIGH.some((k) => t.includes(k))) return "높음";
+    const t2 = String(text2 || "");
+    if (KW_URGENT.some((k) => t2.includes(k))) return "긴급";
+    if (KW_HIGH.some((k) => t2.includes(k))) return "높음";
     return "보통";
   }
   function analyze(text2) {
-    const t = String(text2 || "").trim();
-    const kind = classify(t);
-    let title = extractTitle(t);
-    let { date, time } = extractDates(t);
-    const place = kind !== "메모" ? extractPlace(t) : "";
+    const t2 = String(text2 || "").trim();
+    const kind = classify(t2);
+    let title = extractTitle(t2);
+    let { date, time } = extractDates(t2);
+    const place = kind !== "메모" ? extractPlace(t2) : "";
     if (kind === "마감" && date && !time) time = "18:00";
-    if (kind === "메모" && t.length <= 30) title = cleanTitle(t);
-    return { kind, title: title || clip(t, 40), body: t, date, time, place, prio: guessPrio(t) };
+    if (kind === "메모" && t2.length <= 30) title = cleanTitle(t2);
+    return { kind, title: title || clip(t2, 40), body: t2, date, time, place, prio: guessPrio(t2) };
   }
 
   // js/views/desk.js
@@ -2170,12 +2268,12 @@
   var PRIOS = ["긴급", "높음", "보통", "낮음"];
   var PR = { 긴급: 0, 높음: 1, 보통: 2, 낮음: 3 };
   var TIMES = [""].concat(Array.from({ length: 48 }, (_, i) => String(Math.floor(i / 2)).padStart(2, "0") + ":" + (i % 2 ? "30" : "00")));
-  var timeOpts = (v) => TIMES.map((t) => "<option" + (t === v ? " selected" : "") + ' value="' + t + '">' + (t || "시간 없음") + "</option>").join("");
+  var timeOpts = (v) => TIMES.map((t2) => "<option" + (t2 === v ? " selected" : "") + ' value="' + t2 + '">' + (t2 || "시간 없음") + "</option>").join("");
   var prioOpts = (v) => PRIOS.map((p) => "<option" + (p === v ? " selected" : "") + ">" + p + "</option>").join("");
   var live = (a) => a.filter((x) => !x.done && !x.hidden);
   function itemCard(it, kind, opt = {}) {
-    const t = todayStr();
-    const over = !it.done && it.date && it.date < t && kind !== "일정" && kind !== "메모";
+    const t2 = todayStr();
+    const over = !it.done && it.date && it.date < t2 && kind !== "일정" && kind !== "메모";
     const dd = it.date && kind !== "메모" ? ddayText(it.date) : "";
     const meta = [it.date ? dateLabel(it.date) + (it.end_date ? "~" + dateLabel(it.end_date) : "") : "", it.time, it.place, it.repeat ? "🔁" + it.repeat : ""].filter(Boolean).join(" · ");
     const el = h('<div class="item p' + (PR[it.prio] ?? 2) + (it.done ? " done" : "") + (over ? " over" : "") + '"><button class="chk" title="완료">' + (it.done ? "✓" : "") + '</button><div class="item-main"><div class="item-title"></div><div class="item-meta"></div>' + (it.body && opt.body !== false ? '<div class="item-body"></div>' : "") + '<div class="thumbs"></div></div><div class="item-side">' + (dd ? '<span class="dd' + (over ? " red" : dd === "D-DAY" ? " today" : "") + '">' + dd + "</span>" : "") + (it.prio && it.prio !== "보통" && kind !== "메모" ? '<span class="pr">' + it.prio + "</span>" : "") + '<button class="icon-btn" data-e title="고치기">✎</button><button class="icon-btn" data-d title="지우기">🗑</button></div></div>');
@@ -2357,21 +2455,21 @@
     }
   }
   function renderHome(el) {
-    const t = todayStr(), now = /* @__PURE__ */ new Date();
-    const overdue = live(state.deadlines.concat(state.tasks)).filter((x) => x.date && x.date < t);
-    const todaySc = live(state.schedules).filter((x) => x.date === t || x.end_date && x.date <= t && t <= x.end_date).sort((a, b) => (a.time || "99").localeCompare(b.time || "99"));
+    const t2 = todayStr(), now = /* @__PURE__ */ new Date();
+    const overdue = live(state.deadlines.concat(state.tasks)).filter((x) => x.date && x.date < t2);
+    const todaySc = live(state.schedules).filter((x) => x.date === t2 || x.end_date && x.date <= t2 && t2 <= x.end_date).sort((a, b) => (a.time || "99").localeCompare(b.time || "99"));
     const week = live(state.deadlines).filter((x) => {
       const d = parseDate(x.date);
       return d && diffDays(d, now) >= 0 && diffDays(d, now) <= 7;
     }).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
-    const tasks = live(state.tasks).filter((x) => !x.date || x.date >= t).sort((a, b) => (PR[a.prio] ?? 2) - (PR[b.prio] ?? 2));
+    const tasks = live(state.tasks).filter((x) => !x.date || x.date >= t2).sort((a, b) => (PR[a.prio] ?? 2) - (PR[b.prio] ?? 2));
     const nm = (state.settings.userName || "").trim();
     el.innerHTML = "";
     const page = h(`<div class="page home">
     <div class="hero"><div><div class="hero-date">${now.getFullYear()}. ${now.getMonth() + 1}. ${now.getDate()}.(${weekdayKo(now)})</div>
       <h2>${esc(nm ? nm + " " + (state.settings.userCall || "선생님") : "오늘")}, 무엇부터 할까요?</h2>
       <div class="stats"><span><b>${todaySc.length}</b>오늘 일정</span><span><b>${week.length}</b>7일 안 마감</span><span><b>${tasks.length}</b>할 일</span><span class="${overdue.length ? "red" : ""}"><b>${overdue.length}</b>기한 지남</span></div></div>
-      <div class="hero-links">
+      <div class="hero-links pc-only">
         <button class="tile" data-go="gongmun"><span>📄</span><b>공문 작업실</b><small>AI 작성·수정·점검</small></button>
         <button class="tile" data-go="files"><span>🧰</span><b>파일 도구</b><small>용량 줄이기·PDF·합치기</small></button>
         <button class="tile" data-go="yeobi"><span>🚗</span><b>여비정산</b><small>출장문서 생성기</small></button>
@@ -2428,10 +2526,10 @@
     <div data-list></div></div>`);
     el.appendChild(page);
     const add = () => {
-      const t = $("[data-t]", page).value.trim();
-      if (!t) return;
-      addItem(kind, { title: t, date: $("[data-d]", page).value, time: $("[data-tm]", page).value, prio: $("[data-p]", page).value });
-      toast(kind + " 등록: " + clip(t, 30));
+      const t2 = $("[data-t]", page).value.trim();
+      if (!t2) return;
+      addItem(kind, { title: t2, date: $("[data-d]", page).value, time: $("[data-tm]", page).value, prio: $("[data-p]", page).value });
+      toast(kind + " 등록: " + clip(t2, 30));
     };
     $("[data-add]", page).onclick = add;
     $("[data-t]", page).addEventListener("keydown", (e) => {
@@ -2484,7 +2582,7 @@
     const cal = $(".cal", page);
     const first = new Date(y, m, 1);
     const start2 = addDays(first, -first.getDay());
-    const t = todayStr();
+    const t2 = todayStr();
     const byDay = {};
     const put = (ds, x, k) => {
       (byDay[ds] = byDay[ds] || []).push([k, x]);
@@ -2507,7 +2605,7 @@
       const d = addDays(start2, i), ds = ymd(d);
       if (i >= 35 && d.getMonth() !== m) break;
       const items = (byDay[ds] || []).sort((a, b) => (a[1].time || "99").localeCompare(b[1].time || "99"));
-      const cell2 = h('<div class="cal-d' + (d.getMonth() !== m ? " out" : "") + (ds === t ? " today" : "") + (ds === calSel ? " sel" : "") + (d.getDay() === 0 ? " sun" : d.getDay() === 6 ? " sat" : "") + '"><span class="n">' + d.getDate() + "</span></div>");
+      const cell2 = h('<div class="cal-d' + (d.getMonth() !== m ? " out" : "") + (ds === t2 ? " today" : "") + (ds === calSel ? " sel" : "") + (d.getDay() === 0 ? " sun" : d.getDay() === 6 ? " sat" : "") + '"><span class="n">' + d.getDate() + "</span></div>");
       items.slice(0, 4).forEach(([k, x]) => cell2.appendChild(h('<div class="ev k-' + k + (x.done ? " done" : "") + '">' + esc((x.time ? x.time + " " : "") + x.title) + "</div>")));
       if (items.length > 4) cell2.appendChild(h('<div class="ev more">+' + (items.length - 4) + "</div>"));
       cell2.onclick = () => {
@@ -2517,7 +2615,7 @@
       cell2.ondblclick = () => editItem("일정", null, { date: ds });
       cal.appendChild(cell2);
     }
-    $("[data-seltitle]", page).textContent = dateLabel(calSel) + " " + (calSel === t ? "(오늘)" : "");
+    $("[data-seltitle]", page).textContent = dateLabel(calSel) + " " + (calSel === t2 ? "(오늘)" : "");
     const day = $("[data-day]", page);
     const its = byDay[calSel] || [];
     if (!its.length) day.innerHTML = '<p class="muted small">이 날 항목이 없습니다. 위에서 추가하거나 달력 날짜를 두 번 누르세요.</p>';
@@ -2532,7 +2630,7 @@
     };
     $("[data-today]", page).onclick = () => {
       calMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-      calSel = t;
+      calSel = t2;
       renderSchedule(el);
     };
     $("[data-print]", page).onclick = () => window.print();
@@ -2794,9 +2892,9 @@
       $("button", bd).onclick = async () => {
         const f = await pickFiles(".csv,.txt", false);
         if (f[0]) {
-          let t = await f[0].text();
-          if (t.includes("�")) t = new TextDecoder("euc-kr").decode(await f[0].arrayBuffer());
-          $("textarea", bd).value = t;
+          let t2 = await f[0].text();
+          if (t2.includes("�")) t2 = new TextDecoder("euc-kr").decode(await f[0].arrayBuffer());
+          $("textarea", bd).value = t2;
         }
       };
       const txt = await openModal({ title: "연락처 불러오기", body: bd, wide: true, buttons: [{ label: "취소", value: null }, { label: "불러오기", kind: "primary", onClick: (b) => $("textarea", b).value }] });
@@ -3086,9 +3184,9 @@ ${MASK_NOTE}`;
   function officialSkeleton(type, form, basis) {
     const ex = officialExamples(type, form);
     if (!ex.length) return "";
-    let t = ex[0][1];
-    if ((basis || "").trim()) t = t.replace(/^1\. 관련: .*$/m, "1. 관련: " + basis.trim());
-    return t + "\n";
+    let t2 = ex[0][1];
+    if ((basis || "").trim()) t2 = t2.replace(/^1\. 관련: .*$/m, "1. 관련: " + basis.trim());
+    return t2 + "\n";
   }
   var COVER_RULES = `[표지 공문 본문 쓰는 법]
 1. 본문은 '1. 관련: 부서명-문서번호(시행일)'로 시작하고, 용건은 '2.' 한 항목에 담는다. 목적·기대효과·예산을 3. 4. 항목으로 따로 늘어놓지 않는다. 관련 문서가 입력·자료에 없으면 '관련' 항목을 지어내지 말고 빼며, 이때 하나 남은 용건 항목은 번호 없이 쓴다.
@@ -3320,7 +3418,7 @@ ${MASK_NOTE}`;
     return { doc: doc.replace(/^\n+|\n+$/g, ""), log: log.trim() };
   }
   function diffLines(before, after) {
-    const prep = (t) => String(t || "").split("\n").map((x) => x.replace(/\s+$/, "")).filter((x) => x.trim());
+    const prep = (t2) => String(t2 || "").split("\n").map((x) => x.replace(/\s+$/, "")).filter((x) => x.trim());
     const a = prep(before), b = prep(after);
     const ka = a.map((x) => x.trim().replace(/\s+/g, " ")), kb = b.map((x) => x.trim().replace(/\s+/g, " "));
     const n = a.length, mm = b.length;
@@ -3389,26 +3487,26 @@ ${MASK_NOTE}`;
     for (let i = 0; i < ITEM_PATTERNS.length; i++) if (ITEM_PATTERNS[i].test(s)) return i;
     return null;
   }
-  function stripMarkdown(t) {
-    return String(t || "").replace(/^\s*```.*$/gm, "").replace(/^\s{0,3}#{1,6}\s*/gm, "").replace(/\*\*(.+?)\*\*/g, "$1").replace(/\*\*\*|__/g, "").replace(/^(\s*)[*+]\s+/gm, "$1- ");
+  function stripMarkdown(t2) {
+    return String(t2 || "").replace(/^\s*```.*$/gm, "").replace(/^\s{0,3}#{1,6}\s*/gm, "").replace(/\*\*(.+?)\*\*/g, "$1").replace(/\*\*\*|__/g, "").replace(/^(\s*)[*+]\s+/gm, "$1- ");
   }
-  function normalizeDates(t) {
-    return t.replace(/\b(20\d{2})[-./](\d{1,2})[-./](\d{1,2})\b(?!\.)/g, (m, y, mo, d) => y + ". " + +mo + ". " + +d + ".");
+  function normalizeDates(t2) {
+    return t2.replace(/\b(20\d{2})[-./](\d{1,2})[-./](\d{1,2})\b(?!\.)/g, (m, y, mo, d) => y + ". " + +mo + ". " + +d + ".");
   }
-  function normalizeTimes(t) {
-    t = t.replace(/(오전|오후)\s*(\d{1,2})\s*시(?:\s*(\d{1,2})\s*분)?/g, (m, ap, hh, mi) => {
+  function normalizeTimes(t2) {
+    t2 = t2.replace(/(오전|오후)\s*(\d{1,2})\s*시(?:\s*(\d{1,2})\s*분)?/g, (m, ap, hh, mi) => {
       let h2 = +hh;
       if (ap === "오후" && h2 < 12) h2 += 12;
       if (ap === "오전" && h2 === 12) h2 = 0;
       return String(h2 % 24).padStart(2, "0") + ":" + String(+(mi || 0) % 60).padStart(2, "0");
     });
-    return t.replace(/(?<![\d:])(\d{1,2})\s*시\s*(\d{1,2})\s*분/g, (m, hh, mi) => String(+hh % 24).padStart(2, "0") + ":" + String(+mi % 60).padStart(2, "0"));
+    return t2.replace(/(?<![\d:])(\d{1,2})\s*시\s*(\d{1,2})\s*분/g, (m, hh, mi) => String(+hh % 24).padStart(2, "0") + ":" + String(+mi % 60).padStart(2, "0"));
   }
-  function thousands(t) {
-    return t.replace(/(?<![\d,.])(\d{4,})\s*원/g, (m, d) => comma(d) + "원");
+  function thousands(t2) {
+    return t2.replace(/(?<![\d,.])(\d{4,})\s*원/g, (m, d) => comma(d) + "원");
   }
-  function normalizeItems(t) {
-    return t.split("\n").map((ln) => {
+  function normalizeItems(t2) {
+    return t2.split("\n").map((ln) => {
       if (ln.includes("|")) return ln;
       const lv = itemLevel(ln);
       if (lv === null) {
@@ -3417,10 +3515,10 @@ ${MASK_NOTE}`;
       return "  ".repeat(lv) + ln.trim();
     }).join("\n");
   }
-  function normalizeAttach(t) {
+  function normalizeAttach(t2) {
     const out = [];
     let inA = false;
-    for (const ln of t.split("\n")) {
+    for (const ln of t2.split("\n")) {
       const m = /^\s*붙임\s*[:：]?\s*(.*)$/.exec(ln);
       const dot = (x) => x.replace(/(\d+\s*부)\s*$/, "$1.");
       if (m && !/^\s*붙임과/.test(ln)) {
@@ -3438,8 +3536,8 @@ ${MASK_NOTE}`;
     return out.join("\n");
   }
   var END_RE = /[ \t]*끝\.[ \t]*$/;
-  function stripEnd(t) {
-    const L = String(t || "").replace(/\s+$/, "").split("\n");
+  function stripEnd(t2) {
+    const L = String(t2 || "").replace(/\s+$/, "").split("\n");
     while (L.length && !L[L.length - 1].trim()) L.pop();
     if (L.length) {
       L[L.length - 1] = L[L.length - 1].replace(END_RE, "");
@@ -3447,9 +3545,9 @@ ${MASK_NOTE}`;
     }
     return L.join("\n").replace(/\s+$/, "");
   }
-  function ensureEnd(t) {
-    const body = stripEnd(t);
-    if (!body) return t;
+  function ensureEnd(t2) {
+    const body = stripEnd(t2);
+    if (!body) return t2;
     const L = body.split("\n");
     if (L[L.length - 1].includes("|")) L.push("끝.");
     else L[L.length - 1] = L[L.length - 1].replace(/\s+$/, "") + "  끝.";
@@ -3460,26 +3558,26 @@ ${MASK_NOTE}`;
     const x = new Date(y, m - 1, d);
     return x.getMonth() === m - 1 ? WDS[x.getDay()] : null;
   }
-  function defYear(t) {
-    const m = /20\d{2}/.exec(t || "");
+  function defYear(t2) {
+    const m = /20\d{2}/.exec(t2 || "");
     return m ? +m[0] : (/* @__PURE__ */ new Date()).getFullYear();
   }
-  function weekdayMismatches(t) {
+  function weekdayMismatches(t2) {
     const out = [];
-    for (const m of String(t || "").matchAll(/(20\d{2})\.\s*(\d{1,2})\.\s*(\d{1,2})\.?\s*\(([월화수목금토일])\)/g)) {
+    for (const m of String(t2 || "").matchAll(/(20\d{2})\.\s*(\d{1,2})\.\s*(\d{1,2})\.?\s*\(([월화수목금토일])\)/g)) {
       const r = realWd(+m[1], +m[2], +m[3]);
       if (r && r !== m[4]) out.push(m[0].trim() + " → 실제 " + r + "요일");
     }
-    const y0 = defYear(t);
-    for (const m of String(t || "").matchAll(/(?:(20\d{2})\s*년\s*)?(\d{1,2})\s*월\s*(\d{1,2})\s*일\s*\(([월화수목금토일])\)/g)) {
+    const y0 = defYear(t2);
+    for (const m of String(t2 || "").matchAll(/(?:(20\d{2})\s*년\s*)?(\d{1,2})\s*월\s*(\d{1,2})\s*일\s*\(([월화수목금토일])\)/g)) {
       const r = realWd(m[1] ? +m[1] : y0, +m[2], +m[3]);
       if (r && r !== m[4]) out.push(m[0].trim() + " → 실제 " + r + "요일");
     }
     return out;
   }
-  function fixWeekdays(t) {
+  function fixWeekdays(t2) {
     let n = 0;
-    t = String(t || "").replace(/(20\d{2})\.\s*(\d{1,2})\.\s*(\d{1,2})\.?\s*\(([월화수목금토일])\)/g, (m0, y, mo, d, w) => {
+    t2 = String(t2 || "").replace(/(20\d{2})\.\s*(\d{1,2})\.\s*(\d{1,2})\.?\s*\(([월화수목금토일])\)/g, (m0, y, mo, d, w) => {
       const r = realWd(+y, +mo, +d);
       if (r && r !== w) {
         n++;
@@ -3487,8 +3585,8 @@ ${MASK_NOTE}`;
       }
       return m0;
     });
-    const y0 = defYear(t);
-    t = t.replace(/(?<![\d.]\s?)(?<!20\d{2}\.\s{0,2})\b(\d{1,2})\.\s*(\d{1,2})\.\s*\(([월화수목금토일])\)/g, (m0, mo, d, w) => {
+    const y0 = defYear(t2);
+    t2 = t2.replace(/(?<![\d.]\s?)(?<!20\d{2}\.\s{0,2})\b(\d{1,2})\.\s*(\d{1,2})\.\s*\(([월화수목금토일])\)/g, (m0, mo, d, w) => {
       const r = realWd(y0, +mo, +d);
       if (r && r !== w) {
         n++;
@@ -3496,7 +3594,7 @@ ${MASK_NOTE}`;
       }
       return m0;
     });
-    return { text: t, count: n };
+    return { text: t2, count: n };
   }
   var SCOPE_RE = /^\s*[“"‘']?\s*본 공문은\s.*발송\s*[”"’']?\s*$/;
   function applyScope(text2, phrase = "") {
@@ -3521,22 +3619,22 @@ ${MASK_NOTE}`;
   }
   function formatCleanup(text2, { end = true, scope = "" } = {}) {
     const notes = [];
-    let t = applyScope(text2, "");
-    t = stripMarkdown(t);
-    t = normalizeDates(t);
-    const before = t;
-    t = normalizeTimes(t);
-    if (t !== before) notes.push("시간을 24시간제로 바꿨습니다");
-    t = thousands(t);
-    t = normalizeItems(t);
-    t = normalizeAttach(t);
-    t = t.replace(/\r\n?/g, "\n").replace(/[ \t]+\n/g, "\n").replace(/\n{4,}/g, "\n\n\n").trim() + "\n";
-    const fw = fixWeekdays(t);
-    t = fw.text;
+    let t2 = applyScope(text2, "");
+    t2 = stripMarkdown(t2);
+    t2 = normalizeDates(t2);
+    const before = t2;
+    t2 = normalizeTimes(t2);
+    if (t2 !== before) notes.push("시간을 24시간제로 바꿨습니다");
+    t2 = thousands(t2);
+    t2 = normalizeItems(t2);
+    t2 = normalizeAttach(t2);
+    t2 = t2.replace(/\r\n?/g, "\n").replace(/[ \t]+\n/g, "\n").replace(/\n{4,}/g, "\n\n\n").trim() + "\n";
+    const fw = fixWeekdays(t2);
+    t2 = fw.text;
     if (fw.count) notes.push("요일 " + fw.count + "곳을 날짜에 맞게 고쳤습니다");
-    if (end) t = ensureEnd(t);
-    if (scope) t = applyScope(t, scope);
-    return { text: t, notes };
+    if (end) t2 = ensureEnd(t2);
+    if (scope) t2 = applyScope(t2, scope);
+    return { text: t2, notes };
   }
   var HEADER_LINE_RE = /^\s*[[【(]?\s*(제\s*목|수\s*신(?:\s*자)?|경\s*유|발\s*신(?:\s*명\s*의)?|시\s*행(?:\s*일\s*자)?|문\s*서\s*번\s*호)\s*[\]】)]?\s*(?:[:：]\s*|\s{2,}|\t\s*|$)(.*)$/;
   function splitHeader(text2) {
@@ -3765,7 +3863,7 @@ ${MASK_NOTE}`;
     </div>
     <div class="card refine">
       <div class="row between"><h3>✏️ 수정 요청 <small class="muted">한 줄에 하나씩 — 요청한 곳만 고치고 [수정 내역]을 보여 줍니다</small></h3></div>
-      <div class="chips" data-chips>${REFINES.map(([l, t]) => '<button class="chip" data-t="' + esc(t) + '">' + esc(l) + "</button>").join("")}</div>
+      <div class="chips" data-chips>${REFINES.map(([l, t2]) => '<button class="chip" data-t="' + esc(t2) + '">' + esc(l) + "</button>").join("")}</div>
       <textarea class="inp" rows="3" data-req placeholder="예) 일시를 12. 10.(목) 14:00으로 변경&#10;행정사항에 '주차 공간 협소, 대중교통 이용' 추가"></textarea>
       <div class="row gap"><button class="btn primary" data-edit>✨ AI로 고치기</button><div class="split"><button class="btn" data-ext="edit">📋 수정 요청문 복사</button>${AI_SITES.map((s) => '<button class="btn site" data-site2="' + s.key + '" style="--c:' + s.color + '">' + s.name + "</button>").join("")}</div></div>
     </div>
@@ -3808,9 +3906,9 @@ ${MASK_NOTE}`;
       drawKind(p);
     });
     $("[data-facts]", p).onclick = () => {
-      const t = gm.kind === "cover" ? factsTemplate(gm.bodyForm) : FACTS[gm.kind] || "";
+      const t2 = gm.kind === "cover" ? factsTemplate(gm.bodyForm) : FACTS[gm.kind] || "";
       const ta = $("[data-f=facts]", p);
-      ta.value = (ta.value.trim() ? ta.value.trim() + "\n" : "") + t;
+      ta.value = (ta.value.trim() ? ta.value.trim() + "\n" : "") + t2;
       gm.facts = ta.value;
       persist();
       ta.focus();
@@ -3829,10 +3927,10 @@ ${MASK_NOTE}`;
       drop.classList.remove("over");
       const fs = Array.from(e.dataTransfer.files || []);
       if (fs.length) return addFiles(fs);
-      const t = e.dataTransfer.getData("text/plain");
-      if (t && t.trim()) {
+      const t2 = e.dataTransfer.getData("text/plain");
+      if (t2 && t2.trim()) {
         const ta = $("[data-f=material]", p);
-        ta.value = (ta.value ? ta.value + "\n\n" : "") + t;
+        ta.value = (ta.value ? ta.value + "\n\n" : "") + t2;
         gm.material = ta.value;
         ta.closest("details").open = true;
         persist();
@@ -3845,11 +3943,11 @@ ${MASK_NOTE}`;
         e.preventDefault();
         addFiles(fs.map((f, i) => f.name === "image.png" ? new File([f], "캡처" + (files.length + i + 1) + ".png", { type: f.type }) : f));
       } else {
-        const t = e.clipboardData.getData("text");
-        if (t) {
+        const t2 = e.clipboardData.getData("text");
+        if (t2) {
           e.preventDefault();
           const ta = $("[data-f=material]", p);
-          ta.value = (ta.value ? ta.value + "\n\n" : "") + t;
+          ta.value = (ta.value ? ta.value + "\n\n" : "") + t2;
           gm.material = ta.value;
           ta.closest("details").open = true;
           persist();
@@ -3887,22 +3985,22 @@ ${MASK_NOTE}`;
     };
     $("[data-won]", p).onclick = () => {
       pushUndo();
-      const t = annotateAmounts(getDoc(p));
-      if (t === getDoc(p)) toast("병기할 금액이 없습니다.");
+      const t2 = annotateAmounts(getDoc(p));
+      if (t2 === getDoc(p)) toast("병기할 금액이 없습니다.");
       else {
-        setDoc(p, t);
+        setDoc(p, t2);
         toast("금액에 한글을 병기했습니다.");
       }
     };
     $("[data-check]", p).onclick = () => showCheck(p);
     $("[data-skel]", p).onclick = async () => {
-      let t = "";
-      if (gm.kind === "cover") t = officialSkeleton(gm.docType, gm.bodyForm, gm.basis);
-      else t = SKEL[gm.kind] || "";
-      if (!t) return toast("이 종류는 기본 틀이 없습니다.");
+      let t2 = "";
+      if (gm.kind === "cover") t2 = officialSkeleton(gm.docType, gm.bodyForm, gm.basis);
+      else t2 = SKEL[gm.kind] || "";
+      if (!t2) return toast("이 종류는 기본 틀이 없습니다.");
       if (getDoc(p).trim() && !await confirmBox("지금 문서를 기본 틀로 바꿀까요? (되돌리기 가능)")) return;
       pushUndo();
-      setDoc(p, t);
+      setDoc(p, t2);
     };
     $("[data-undo]", p).onclick = () => {
       if (!undo.length) return toast("되돌릴 것이 없습니다.");
@@ -3912,9 +4010,9 @@ ${MASK_NOTE}`;
     $$("[data-copy]", p).forEach((b) => b.onclick = async () => {
       const k = b.dataset.copy;
       const full = exportText();
-      const t = k === "title" ? gm.title : k === "body" ? getDoc(p) : full;
-      if (!t.trim()) return toast("복사할 내용이 없습니다.");
-      const ok = k === "hwp" ? await copyRich(full) : await copyText(t);
+      const t2 = k === "title" ? gm.title : k === "body" ? getDoc(p) : full;
+      if (!t2.trim()) return toast("복사할 내용이 없습니다.");
+      const ok = k === "hwp" ? await copyRich(full) : await copyText(t2);
       toast(ok ? "복사했습니다." : "복사하지 못했습니다.");
     });
     $("[data-hwpx]", p).onclick = async () => {
@@ -3950,11 +4048,11 @@ ${MASK_NOTE}`;
   function getDoc(p) {
     return $("[data-doc]", p || root2).value;
   }
-  function setDoc(p, t, push = true) {
+  function setDoc(p, t2, push = true) {
     const ta = $("[data-doc]", p || root2);
-    if (push && ta.value !== t) pushUndo();
-    ta.value = t;
-    gm.doc = t;
+    if (push && ta.value !== t2) pushUndo();
+    ta.value = t2;
+    gm.doc = t2;
     persist();
   }
   function pushUndo() {
@@ -3981,11 +4079,11 @@ ${MASK_NOTE}`;
     const k = gm.kind;
     let html = "<h3>① " + esc(KIND_LABEL[k]) + "</h3>";
     if (k === "cover") {
-      html += '<label class="lbl">결재·발송 구분</label><select class="inp" data-s="docType">' + DOC_TYPES.map((t) => "<option>" + t + "</option>").join("") + '</select><label class="lbl">본문 형태</label><select class="inp" data-s="bodyForm">' + BODY_FORMS.map((t) => "<option>" + t + "</option>").join("") + "</select>";
+      html += '<label class="lbl">결재·발송 구분</label><select class="inp" data-s="docType">' + DOC_TYPES.map((t2) => "<option>" + t2 + "</option>").join("") + '</select><label class="lbl">본문 형태</label><select class="inp" data-s="bodyForm">' + BODY_FORMS.map((t2) => "<option>" + t2 + "</option>").join("") + "</select>";
     } else if (k === "plan" || k === "report") {
       const list = k === "plan" ? PLAN_TYPES : REPORT_TYPES;
       if (!list.includes(gm.planType)) gm.planType = list[0];
-      html += '<label class="lbl">사업 유형</label><select class="inp" data-s="planType">' + list.map((t) => "<option>" + t + "</option>").join("") + "</select>";
+      html += '<label class="lbl">사업 유형</label><select class="inp" data-s="planType">' + list.map((t2) => "<option>" + t2 + "</option>").join("") + "</select>";
     } else if (k === "refine") {
       html += '<p class="muted small">오른쪽 용지에 기존 문서를 붙여 넣고 아래 [수정 요청]에 원하는 것을 적으세요. 요청이 없으면 맞춤법·공문체·서식만 다듬습니다.</p>';
     }
@@ -4261,9 +4359,9 @@ ${MASK_NOTE}`;
   }
   function applyAnswer(p) {
     const ta = $("[data-ans]", p);
-    const t = ta.value.trim();
-    if (!t) return toast("받은 답을 붙여 넣어 주세요.");
-    const txt = unmask(t.replace(/^```[a-z]*\n?|```$/gm, ""), gm.maskTable);
+    const t2 = ta.value.trim();
+    if (!t2) return toast("받은 답을 붙여 넣어 주세요.");
+    const txt = unmask(t2.replace(/^```[a-z]*\n?|```$/gm, ""), gm.maskTable);
     if (lastExternal === "edit") takeEdited(p, getDoc(p), txt);
     else takeWritten(p, txt);
     ta.value = "";
@@ -4309,6 +4407,472 @@ ${MASK_NOTE}`;
   init_util();
   init_store();
   init_config();
+
+  // js/sync.js
+  init_store();
+  init_util();
+
+  // js/qr.js
+  var ECC_M = { ord: 0, fmt: 0 };
+  var ECC_CW = [-1, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26, 30, 22, 22, 24, 24, 28, 28, 26, 26, 26, 26, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28];
+  var NUM_BLOCKS = [-1, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5, 5, 8, 9, 9, 10, 10, 11, 13, 14, 16, 17, 17, 18, 20, 21, 23, 25, 26, 28, 29, 31, 33, 35, 37, 38, 40, 43, 45, 47, 49];
+  function rawModules(v) {
+    let r = (16 * v + 128) * v + 64;
+    if (v >= 2) {
+      const n = Math.floor(v / 7) + 2;
+      r -= (25 * n - 10) * n - 55;
+      if (v >= 7) r -= 36;
+    }
+    return r;
+  }
+  var dataCw = (v) => Math.floor(rawModules(v) / 8) - ECC_CW[v] * NUM_BLOCKS[v];
+  function rsMul(x, y) {
+    let z = 0;
+    for (let i = 7; i >= 0; i--) {
+      z = z << 1 ^ (z >>> 7) * 285;
+      z ^= (y >>> i & 1) * x;
+    }
+    return z & 255;
+  }
+  function rsDivisor(deg) {
+    const res = new Array(deg).fill(0);
+    res[deg - 1] = 1;
+    let root3 = 1;
+    for (let i = 0; i < deg; i++) {
+      for (let j = 0; j < res.length; j++) {
+        res[j] = rsMul(res[j], root3);
+        if (j + 1 < res.length) res[j] ^= res[j + 1];
+      }
+      root3 = rsMul(root3, 2);
+    }
+    return res;
+  }
+  function rsRemainder(data, div) {
+    const res = div.map(() => 0);
+    for (const b of data) {
+      const f = b ^ res.shift();
+      res.push(0);
+      div.forEach((c, i) => {
+        res[i] ^= rsMul(c, f);
+      });
+    }
+    return res;
+  }
+  function alignPos(v) {
+    if (v === 1) return [];
+    const n = Math.floor(v / 7) + 2;
+    const step = v === 32 ? 26 : Math.ceil((v * 4 + 4) / (n * 2 - 2)) * 2;
+    const res = [6];
+    for (let p = v * 4 + 10; res.length < n; p -= step) res.splice(1, 0, p);
+    return res;
+  }
+  function qrMatrix(text2) {
+    const bytes = Array.from(new TextEncoder().encode(text2));
+    let v = 1;
+    for (; v <= 40; v++) {
+      const cc = v < 10 ? 8 : 16;
+      if (4 + cc + bytes.length * 8 <= dataCw(v) * 8) break;
+    }
+    if (v > 40) throw new Error("QR에 담기에 너무 깁니다.");
+    const bits = [];
+    const put = (val, len) => {
+      for (let i2 = len - 1; i2 >= 0; i2--) bits.push(val >>> i2 & 1);
+    };
+    put(4, 4);
+    put(bytes.length, v < 10 ? 8 : 16);
+    bytes.forEach((b) => put(b, 8));
+    const cap = dataCw(v) * 8;
+    put(0, Math.min(4, cap - bits.length));
+    put(0, (8 - bits.length % 8) % 8);
+    for (let pad2 = 236; bits.length < cap; pad2 ^= 236 ^ 17) put(pad2, 8);
+    const data = [];
+    for (let i2 = 0; i2 < bits.length; i2 += 8) data.push(bits.slice(i2, i2 + 8).reduce((a, b) => a << 1 | b, 0));
+    const nb = NUM_BLOCKS[v], ecl = ECC_CW[v], raw = Math.floor(rawModules(v) / 8);
+    const nShort = nb - raw % nb, shortLen = Math.floor(raw / nb);
+    const div = rsDivisor(ecl);
+    const blocks = [];
+    for (let i2 = 0, k = 0; i2 < nb; i2++) {
+      const dat = data.slice(k, k + shortLen - ecl + (i2 < nShort ? 0 : 1));
+      k += dat.length;
+      const ecc = rsRemainder(dat, div);
+      if (i2 < nShort) dat.push(0);
+      blocks.push(dat.concat(ecc));
+    }
+    const all = [];
+    for (let i2 = 0; i2 < blocks[0].length; i2++) blocks.forEach((b, j) => {
+      if (i2 !== shortLen - ecl || j >= nShort) all.push(b[i2]);
+    });
+    const size = v * 4 + 17;
+    const M = Array.from({ length: size }, () => new Array(size).fill(false));
+    const F = Array.from({ length: size }, () => new Array(size).fill(false));
+    const set = (x, y, d) => {
+      M[y][x] = d;
+      F[y][x] = true;
+    };
+    for (let i2 = 0; i2 < size; i2++) {
+      set(6, i2, i2 % 2 === 0);
+      set(i2, 6, i2 % 2 === 0);
+    }
+    const finder = (x, y) => {
+      for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
+        const d = Math.max(Math.abs(dx), Math.abs(dy)), xx = x + dx, yy = y + dy;
+        if (xx >= 0 && xx < size && yy >= 0 && yy < size) set(xx, yy, d !== 2 && d !== 4);
+      }
+    };
+    finder(3, 3);
+    finder(size - 4, 3);
+    finder(3, size - 4);
+    const ap = alignPos(v);
+    ap.forEach((a, i2) => ap.forEach((b, j) => {
+      if (i2 === 0 && j === 0 || i2 === 0 && j === ap.length - 1 || i2 === ap.length - 1 && j === 0) return;
+      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) set(a + dx, b + dy, Math.max(Math.abs(dx), Math.abs(dy)) !== 1);
+    }));
+    const drawFormat = (mask) => {
+      const d0 = ECC_M.fmt << 3 | mask;
+      let rem = d0;
+      for (let i2 = 0; i2 < 10; i2++) rem = rem << 1 ^ (rem >>> 9) * 1335;
+      const b = (d0 << 10 | rem) ^ 21522;
+      const g = (i2) => (b >>> i2 & 1) !== 0;
+      for (let i2 = 0; i2 <= 5; i2++) set(8, i2, g(i2));
+      set(8, 7, g(6));
+      set(8, 8, g(7));
+      set(7, 8, g(8));
+      for (let i2 = 9; i2 < 15; i2++) set(14 - i2, 8, g(i2));
+      for (let i2 = 0; i2 < 8; i2++) set(size - 1 - i2, 8, g(i2));
+      for (let i2 = 8; i2 < 15; i2++) set(8, size - 15 + i2, g(i2));
+      set(8, size - 8, true);
+    };
+    drawFormat(0);
+    if (v >= 7) {
+      let rem = v;
+      for (let i2 = 0; i2 < 12; i2++) rem = rem << 1 ^ (rem >>> 11) * 7973;
+      const b = v << 12 | rem;
+      for (let i2 = 0; i2 < 18; i2++) {
+        const bit = (b >>> i2 & 1) !== 0, a = size - 11 + i2 % 3, c = Math.floor(i2 / 3);
+        set(a, c, bit);
+        set(c, a, bit);
+      }
+    }
+    let i = 0;
+    for (let right = size - 1; right >= 1; right -= 2) {
+      if (right === 6) right = 5;
+      for (let vert = 0; vert < size; vert++) for (let j = 0; j < 2; j++) {
+        const x = right - j, up = (right + 1 & 2) === 0, y = up ? size - 1 - vert : vert;
+        if (!F[y][x] && i < all.length * 8) {
+          M[y][x] = (all[i >>> 3] >>> 7 - (i & 7) & 1) !== 0;
+          i++;
+        }
+      }
+    }
+    const maskFn = [
+      (x, y) => (x + y) % 2 === 0,
+      (x, y) => y % 2 === 0,
+      (x) => x % 3 === 0,
+      (x, y) => (x + y) % 3 === 0,
+      (x, y) => (Math.floor(x / 3) + Math.floor(y / 2)) % 2 === 0,
+      (x, y) => x * y % 2 + x * y % 3 === 0,
+      (x, y) => (x * y % 2 + x * y % 3) % 2 === 0,
+      (x, y) => ((x + y) % 2 + x * y % 3) % 2 === 0
+    ];
+    const apply = (m) => {
+      for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) if (!F[y][x] && maskFn[m](x, y)) M[y][x] = !M[y][x];
+    };
+    const penalty = () => {
+      let p = 0;
+      const runs = (line) => {
+        let s = 0, c = 0, prev = null;
+        for (const b of line) {
+          if (b === prev) c++;
+          else {
+            if (c >= 5) s += c - 2;
+            c = 1;
+            prev = b;
+          }
+        }
+        if (c >= 5) s += c - 2;
+        return s;
+      };
+      for (let y = 0; y < size; y++) p += runs(M[y]);
+      for (let x = 0; x < size; x++) p += runs(M.map((r) => r[x]));
+      for (let y = 0; y < size - 1; y++) for (let x = 0; x < size - 1; x++) {
+        const c = M[y][x];
+        if (c === M[y][x + 1] && c === M[y + 1][x] && c === M[y + 1][x + 1]) p += 3;
+      }
+      const pat = [true, false, true, true, true, false, true];
+      const chk = (get, n) => {
+        for (let k = 0; k + 7 <= n; k++) {
+          let ok = true;
+          for (let t2 = 0; t2 < 7; t2++) if (get(k + t2) !== pat[t2]) {
+            ok = false;
+            break;
+          }
+          if (ok) p += 40;
+        }
+      };
+      for (let y = 0; y < size; y++) chk((k) => M[y][k], size);
+      for (let x = 0; x < size; x++) chk((k) => M[k][x], size);
+      let dark = 0;
+      M.forEach((r) => r.forEach((b) => {
+        if (b) dark++;
+      }));
+      const tot = size * size;
+      p += Math.floor(Math.abs(dark * 20 - tot * 10) / tot) * 10;
+      return p;
+    };
+    let best = 0, bestP = Infinity;
+    for (let m = 0; m < 8; m++) {
+      apply(m);
+      drawFormat(m);
+      const pp = penalty();
+      if (pp < bestP) {
+        bestP = pp;
+        best = m;
+      }
+      apply(m);
+    }
+    apply(best);
+    drawFormat(best);
+    return M;
+  }
+  function qrSvg(text2, px = 220) {
+    const M = qrMatrix(text2), n = M.length, q = 4, s = n + q * 2;
+    let d = "";
+    M.forEach((row2, y) => row2.forEach((b, x) => {
+      if (b) d += "M" + (x + q) + " " + (y + q) + "h1v1h-1z";
+    }));
+    return '<svg xmlns="http://www.w3.org/2000/svg" width="' + px + '" height="' + px + '" viewBox="0 0 ' + s + " " + s + '" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#fff"/><path d="' + d + '" fill="#000"/></svg>';
+  }
+
+  // js/sync.js
+  init_config();
+  var SYNC_KEYS = DATA_KEYS;
+  var busy2 = false;
+  var lastAt = 0;
+  var listeners2 = /* @__PURE__ */ new Set();
+  function onSyncStatus(fn) {
+    listeners2.add(fn);
+  }
+  function status(s) {
+    for (const f of listeners2) try {
+      f(s);
+    } catch (e) {
+    }
+  }
+  function newKey() {
+    const a = new Uint8Array(16);
+    crypto.getRandomValues(a);
+    return Array.from(a, (b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  var isConnected = () => !!(state.settings.syncUrl && state.settings.syncKey) && !IS_DEMO;
+  function scriptCode(key) {
+    return `// ${APP.name} · ${APP.sub} 동기화 (구글 앱스크립트) — ${APP.credit}
+// 이 코드는 내 구글 드라이브에 '${APP.name}_동기화.json' 파일 하나를 만들어 자료를 보관합니다.
+// 아래 KEY 는 내 앱에서 만든 비밀 열쇠입니다. 다른 사람에게 알려 주지 마세요.
+const KEY = '${key}';
+const FILE_NAME = '${APP.name}_동기화.json';
+
+function doGet() {
+  return out({ ok: true, app: 'AD sync', msg: '동기화 주소가 맞습니다. 이 주소를 앱의 [설정 → 폰·PC 동기화]에 붙여 넣으세요.' });
+}
+
+function doPost(e) {
+  let req;
+  try { req = JSON.parse(e.postData.contents); } catch (x) { return out({ ok: false, error: '요청 형식 오류' }); }
+  if (req.key !== KEY) return out({ ok: false, error: '비밀 열쇠가 맞지 않습니다' });
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const f = getFile_();
+    const cur = JSON.parse(f.getBlob().getDataAsString() || '{"rev":0}');
+    if (req.action === 'get') return out({ ok: true, rev: cur.rev || 0, at: cur.at || '', data: cur.data || null });
+    if (req.action === 'put') {
+      if ((cur.rev || 0) !== (req.baseRev || 0)) return out({ ok: false, conflict: true, rev: cur.rev || 0, data: cur.data || null });
+      backupDaily_(f, cur);
+      const next = { rev: (cur.rev || 0) + 1, at: new Date().toISOString(), device: req.device || '', data: req.data };
+      f.setContent(JSON.stringify(next));
+      return out({ ok: true, rev: next.rev, at: next.at });
+    }
+    return out({ ok: false, error: '알 수 없는 요청' });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function getFile_() {
+  const it = DriveApp.getFilesByName(FILE_NAME);
+  if (it.hasNext()) return it.next();
+  return DriveApp.createFile(FILE_NAME, '{"rev":0}', MimeType.PLAIN_TEXT);
+}
+
+// 하루에 한 번, 바꾸기 전 자료를 '…_백업_날짜.json' 으로 남깁니다(최근 7개).
+function backupDaily_(f, cur) {
+  if (!cur.at || !cur.data) return;
+  const day = cur.at.slice(0, 10);
+  const name = FILE_NAME.replace('.json', '_백업_' + day + '.json');
+  if (DriveApp.getFilesByName(name).hasNext()) return;
+  DriveApp.createFile(name, JSON.stringify(cur), MimeType.PLAIN_TEXT);
+  const olds = [];
+  const it = DriveApp.searchFiles("title contains '" + FILE_NAME.replace('.json', '_백업_') + "' and trashed = false");
+  while (it.hasNext()) olds.push(it.next());
+  olds.sort(function (a, b) { return b.getName() < a.getName() ? -1 : 1; });
+  olds.slice(7).forEach(function (x) { x.setTrashed(true); });
+}
+
+function out(o) {
+  return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
+}
+`;
+  }
+  async function call2(body, url = state.settings.syncUrl, key = state.settings.syncKey) {
+    let r;
+    try {
+      r = await fetch(url, { method: "POST", body: JSON.stringify({ key, device: deviceName(), ...body }), redirect: "follow" });
+    } catch (e) {
+      throw new Error("동기화 주소에 접속하지 못했습니다(인터넷·주소 확인).");
+    }
+    const t2 = await r.text();
+    let j;
+    try {
+      j = JSON.parse(t2);
+    } catch (e) {
+      if (/<html|<!DOCTYPE/i.test(t2)) throw new Error("구글 로그인 화면이 돌아왔습니다. 배포할 때 [액세스 권한: 모든 사용자]로 했는지 확인하세요.");
+      throw new Error("응답을 읽지 못했습니다.");
+    }
+    if (!j.ok && !j.conflict) throw new Error(j.error || "동기화 오류");
+    return j;
+  }
+  function deviceName() {
+    const ua = navigator.userAgent;
+    return /iPhone|iPad/.test(ua) ? "아이폰" : /Android/.test(ua) ? "안드로이드" : /Windows/.test(ua) ? "PC(윈도우)" : "PC";
+  }
+  async function testConnection(url, key) {
+    const j = await call2({ action: "get" }, url, key);
+    return j;
+  }
+  var pick = () => Object.fromEntries(SYNC_KEYS.map((k) => [k, state[k] || []]));
+  var same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  function merge3(local, base2, remote) {
+    const out = {};
+    for (const k of SYNC_KEYS) {
+      const L = new Map((local[k] || []).map((x) => [x.id, x]));
+      const R = new Map(((remote || {})[k] || []).map((x) => [x.id, x]));
+      const B = new Map(((base2 || {})[k] || []).map((x) => [x.id, x]));
+      const ids = [];
+      for (const m of [L, R]) for (const id of m.keys()) if (!ids.includes(id)) ids.push(id);
+      const res = [];
+      for (const id of ids) {
+        const l = L.get(id), r = R.get(id), b = B.get(id);
+        let v;
+        if (!base2) v = l || r;
+        else if (same(l, b)) v = r;
+        else if (same(r, b)) v = l;
+        else v = l || r;
+        if (v) res.push(v);
+      }
+      out[k] = res;
+    }
+    return out;
+  }
+  async function syncNow({ silent = false } = {}) {
+    if (!isConnected() || busy2) return false;
+    busy2 = true;
+    status({ state: "busy" });
+    try {
+      await flush();
+      const base2 = await kvGet("syncBase");
+      let remote = await call2({ action: "get" });
+      for (let tries = 0; tries < 4; tries++) {
+        const merged = merge3(pick(), base2, remote.data);
+        const changedRemote = !same(merged, Object.fromEntries(SYNC_KEYS.map((k) => [k, (remote.data || {})[k] || []])));
+        let rev = remote.rev;
+        if (changedRemote || !remote.data) {
+          const put = await call2({ action: "put", baseRev: remote.rev, data: merged });
+          if (put.conflict) {
+            remote = put;
+            continue;
+          }
+          rev = put.rev;
+        }
+        const changedLocal = !same(merged, pick());
+        for (const k of SYNC_KEYS) state[k] = merged[k];
+        await kvSet("syncBase", merged);
+        state.settings.syncRev = rev;
+        state.settings.lastSync = nowStamp();
+        save(changedLocal ? "import" : "sync");
+        lastAt = Date.now();
+        status({ state: "ok", at: state.settings.lastSync });
+        if (!silent) toast("동기화했습니다" + (changedLocal ? " (다른 기기의 변경을 받았습니다)" : ""));
+        return true;
+      }
+      throw new Error("다른 기기와 동시에 바뀌어 잠시 뒤 다시 시도합니다.");
+    } catch (e) {
+      status({ state: "err", msg: e.message });
+      if (!silent) toast("동기화 실패: " + e.message, 6e3);
+      return false;
+    } finally {
+      busy2 = false;
+    }
+  }
+  var t = null;
+  function initAutoSync(onChange2) {
+    if (IS_DEMO) return;
+    onChange2((reason) => {
+      if (!isConnected() || ["sync", "import", "settings", "gm"].includes(reason)) return;
+      clearTimeout(t);
+      t = setTimeout(() => syncNow({ silent: true }), 2e4);
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden && Date.now() - lastAt > 6e4) syncNow({ silent: true });
+    });
+    setInterval(() => {
+      if (!document.hidden) syncNow({ silent: true });
+    }, 5 * 6e4);
+    setTimeout(() => syncNow({ silent: true }), 1500);
+  }
+  var b64u = (s) => btoa(unescape(encodeURIComponent(s))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  var unb64u = (s) => decodeURIComponent(escape(atob(s.replace(/-/g, "+").replace(/_/g, "/"))));
+  function connectLink() {
+    const base2 = location.protocol.startsWith("http") ? location.origin + location.pathname : "https://heatlove-1.github.io/admin-desk/";
+    return base2 + "#sync=" + b64u(JSON.stringify({ u: state.settings.syncUrl, k: state.settings.syncKey }));
+  }
+  function showConnectQR() {
+    const link = connectLink();
+    const body = h('<div class="qrbox"><div data-qr></div><ol class="small steps"><li>폰 카메라로 이 QR을 찍어 링크를 엽니다.</li><li>"이 기기를 동기화에 연결할까요?"에서 [연결]을 누릅니다.</li><li>폰 브라우저 메뉴에서 <b>홈 화면에 추가</b>를 하면 아이콘으로 씁니다.</li></ol><p class="small muted">이 QR에는 비밀 열쇠가 들어 있어요. 다른 사람에게 보여 주지 마세요.</p><button class="btn sm" data-c>링크 복사(메일로 보내기용)</button></div>');
+    $("[data-qr]", body).innerHTML = qrSvg(link, 240);
+    $("[data-c]", body).onclick = async () => {
+      await copyText(link);
+      toast("링크를 복사했습니다.");
+    };
+    openModal({ title: "📱 폰(다른 기기) 연결", body });
+  }
+  async function handleConnectHash(hash = location.hash) {
+    const m = /#sync=([A-Za-z0-9_-]+)/.exec(hash);
+    if (!m) return false;
+    history.replaceState(null, "", location.pathname + location.search + "#home");
+    let info;
+    try {
+      info = JSON.parse(unb64u(m[1]));
+    } catch (e) {
+      toast("연결 링크가 올바르지 않습니다.");
+      return false;
+    }
+    const ok = await openModal({
+      title: "이 기기를 동기화에 연결할까요?",
+      body: '<p>PC에서 쓰던 자료를 이 기기와 맞춥니다. 이 기기에 이미 있는 자료는 합쳐집니다.</p><p class="small muted">' + esc(String(info.u || "").slice(0, 60)) + "…</p>",
+      buttons: [{ label: "취소", value: false }, { label: "연결", kind: "primary", value: true }]
+    });
+    if (!ok) return true;
+    state.settings.syncUrl = info.u;
+    state.settings.syncKey = info.k;
+    await kvSet("syncBase", null);
+    save("settings");
+    await syncNow();
+    return true;
+  }
+
+  // js/views/settings.js
+  init_store();
+  init_util();
   function renderSettings(el) {
     const s = state.settings;
     el.innerHTML = "";
@@ -4322,7 +4886,7 @@ ${MASK_NOTE}`;
      <button class="btn sm" data-avreset>비서 위치 처음대로</button>
      <p class="muted small">이름은 이 브라우저에만 저장되고 AI에는 보내지 않습니다.</p></div>
    <div class="card"><h3>🎨 화면</h3>
-     <label class="lbl">테마</label><div class="themes">${THEMES.map((t) => '<button class="theme-sw" data-theme="' + t.key + '" style="--b:' + t.bg + ";--a:" + t.accent + ";--c:" + t.card + '" title="' + t.name + '"><i></i><span>' + t.name + "</span></button>").join("")}</div>
+     <label class="lbl">테마</label><div class="themes">${THEMES.map((t2) => '<button class="theme-sw" data-theme="' + t2.key + '" style="--b:' + t2.bg + ";--a:" + t2.accent + ";--c:" + t2.card + '" title="' + t2.name + '"><i></i><span>' + t2.name + "</span></button>").join("")}</div>
      <label class="lbl">글자 크기 <b data-fsv></b></label><input type="range" min="12" max="20" data-fs>
      <label class="row gap"><input type="checkbox" data-c="notify"> 일정·마감 알림 (이 탭이 열려 있을 때)</label>
      <div class="two"><div><label class="lbl">일정 미리 알림(분 전)</label><input type="number" class="inp" data-n="preAlertMin" min="0" max="120"></div></div></div>
@@ -4334,12 +4898,14 @@ ${MASK_NOTE}`;
      <datalist id="models">${MODEL_CATALOG.map(([m, n]) => '<option value="' + m + '">' + n + "</option>").join("")}</datalist>
      <label class="row gap"><input type="checkbox" data-c="maskPersonal"> 휴대전화·이메일·주민번호는 가려서 보내고 결과에서 되살리기</label>
      <label class="lbl">발송 범위 문구 발신 약칭</label><input class="inp" data-s="gmSender" placeholder="시교육청"></div>
+   <div class="card sync-card" data-synccard><h3>📱 폰·PC 동기화 <small class="muted">내 구글 드라이브에 보관</small></h3><div data-syncbody></div></div>
    <div class="card"><h3>💾 백업 · 옮기기</h3>
      <p class="muted small">모든 자료는 <b>이 PC의 이 브라우저</b>에만 저장됩니다. 다른 PC·브라우저로 옮기거나 지우기 전에는 백업 파일을 받아 두세요. 하루 한 번 자동 백업(7일치)도 브라우저 안에 남깁니다.</p>
      <div class="row gap wrap"><button class="btn primary" data-exp>백업 파일 받기</button><button class="btn" data-imp>백업 불러오기</button><button class="btn" data-auto>자동 백업에서 되살리기</button></div>
      <h4>데스크앱(Compact Desk)에서 옮겨 오기</h4>
      <p class="muted small">데스크앱 폴더의 <code>compact_desk_data.json</code>을 고르면 마감·일정·업무·메모·문구·연락처를 가져옵니다. (메모 사진 파일은 옮겨지지 않습니다)</p>
      <div class="row gap"><button class="btn" data-desk="merge">합쳐서 가져오기</button><button class="btn" data-desk="replace">바꿔서 가져오기</button></div>
+     <p class="muted small" data-photonote></p><button class="btn" data-photos>🖼 데스크앱 메모 사진 가져오기</button>
      <p class="muted small" data-cnt></p></div>
    <div class="card" data-autostart><h3>🖥 컴퓨터 켤 때 자동으로 열기</h3>
      <p class="muted small">웹앱은 스스로 켜지지 못해서, 윈도우 '시작프로그램' 폴더에 바로가기를 넣어 두는 방식으로 켭니다.</p>
@@ -4434,6 +5000,8 @@ ${MASK_NOTE}`;
         window.__installPrompt = null;
       } else toast("주소창 오른쪽의 [설치] 아이콘(⊕)을 누르거나, 메뉴 ⋮ → [앱 설치]를 고르세요.", 6e3);
     };
+    drawSync(page);
+    drawPhotos(page);
     const cnt = () => {
       $("[data-cnt]", page).textContent = "지금: 마감 " + state.deadlines.length + " · 일정 " + state.schedules.length + " · 업무 " + state.tasks.length + " · 메모 " + state.memos.length + " · 문구 " + state.snippets.length + " · 연락처 " + state.contacts.length;
     };
@@ -4475,6 +5043,117 @@ ${MASK_NOTE}`;
       });
     };
   }
+  function drawSync(page) {
+    const box = $("[data-syncbody]", page);
+    const s = state.settings;
+    if (IS_DEMO) {
+      box.innerHTML = '<p class="muted small">데모에서는 동기화를 쓸 수 없습니다.</p>';
+      return;
+    }
+    if (isConnected()) {
+      box.innerHTML = "<p>🟢 <b>연결됨</b> · 마지막 동기화 <span data-last>" + esc(s.lastSync || "-") + '</span></p><p class="muted small">고친 뒤 20초 안에, 켤 때, 5분마다 자동으로 맞춥니다. 메모 사진은 기기마다 따로 보관됩니다.</p><div class="row gap wrap"><button class="btn primary" data-now>지금 동기화</button><button class="btn" data-qr>📱 폰 연결 QR</button><button class="btn ghost" data-off>연결 끊기</button></div>';
+      $("[data-now]", box).onclick = async () => {
+        await syncNow();
+        drawSync(page);
+      };
+      $("[data-qr]", box).onclick = () => showConnectQR();
+      $("[data-off]", box).onclick = async () => {
+        if (!await confirmBox("이 기기의 동기화 연결을 끊을까요? (자료는 이 기기와 구글 드라이브에 그대로 남습니다)", "끊기")) return;
+        s.syncUrl = "";
+        s.lastSync = "";
+        await kvSet("syncBase", null);
+        save("settings");
+        drawSync(page);
+      };
+      return;
+    }
+    if (!s.syncKey) {
+      s.syncKey = newKey();
+      save("settings");
+    }
+    box.innerHTML = `<p class="muted small">PC와 폰에서 같은 마감·일정·업무·메모·문구·연락처를 보려면 한 번만 준비하면 됩니다(약 5분, 구글 계정 필요). 자료는 <b>내 구글 드라이브</b>에만 저장됩니다.</p>
+    <ol class="steps small">
+      <li><button class="btn sm primary" data-code>① 코드 복사</button> (내 비밀 열쇠가 들어 있는 코드)</li>
+      <li><a href="https://script.google.com/home/projects/create" target="_blank" rel="noopener">② 구글 앱스크립트 새 프로젝트 열기 ↗</a> → 원래 있던 글을 지우고 <b>붙여넣기</b> → 💾 저장</li>
+      <li>오른쪽 위 <b>배포 → 새 배포</b> → 톱니(⚙)에서 <b>웹 앱</b> 선택</li>
+      <li><b>다음 사용자로서 실행: 나</b> · <b>액세스 권한: 모든 사용자</b> → <b>배포</b></li>
+      <li>권한 확인 창 → 내 계정 → (확인되지 않은 앱 화면이면 <b>고급 → 이동</b>) → <b>허용</b></li>
+      <li>나온 <b>웹 앱 URL</b>을 복사해 아래에 붙여 넣고 [연결]</li></ol>
+    <div class="row gap"><input class="inp grow" data-url placeholder="https://script.google.com/macros/s/…/exec"><button class="btn primary" data-connect>연결</button></div>
+    <p class="muted small">※ '모든 사용자'로 열어도 비밀 열쇠가 맞아야만 자료를 읽고 쓸 수 있습니다.</p>`;
+    $("[data-code]", box).onclick = async () => {
+      await copyText(scriptCode(s.syncKey));
+      toast("코드를 복사했습니다. 앱스크립트 편집기에 붙여 넣으세요.", 4e3);
+    };
+    $("[data-connect]", box).onclick = async () => {
+      const url = $("[data-url]", box).value.trim();
+      if (!/^https:\/\/script\.google(usercontent)?\.com\/.+/.test(url)) return toast("웹 앱 URL(https://script.google.com/macros/s/…/exec)을 넣어 주세요.", 4e3);
+      toast("연결 확인 중…");
+      try {
+        await testConnection(url, s.syncKey);
+        s.syncUrl = url;
+        await kvSet("syncBase", null);
+        save("settings");
+        await syncNow();
+        drawSync(page);
+        showConnectQR();
+      } catch (e) {
+        toast("연결하지 못했습니다: " + e.message, 7e3);
+      }
+    };
+  }
+  function legacyItems() {
+    const out = [];
+    for (const k of ["deadlines", "schedules", "tasks", "memos"]) for (const it of state[k]) if ((it.images_legacy || []).length) out.push(it);
+    return out;
+  }
+  function drawPhotos(page) {
+    const items = legacyItems();
+    const n = items.reduce((a, it) => a + it.images_legacy.length, 0);
+    const note = $("[data-photonote]", page), btn = $("[data-photos]", page);
+    note.textContent = n ? "옮겨 온 메모 가운데 사진 " + n + "장이 아직 없습니다. 데스크앱 폴더의 compact_desk_images 폴더를 고르세요." : "데스크앱 자료를 옮긴 뒤, 메모에 붙어 있던 사진도 가져올 수 있습니다(compact_desk_images 폴더).";
+    btn.onclick = async () => {
+      if (!legacyItems().length) return toast("먼저 데스크앱 자료(compact_desk_data.json)를 가져와 주세요.", 4e3);
+      const files2 = await new Promise((res) => {
+        const i = document.createElement("input");
+        i.type = "file";
+        i.multiple = true;
+        i.webkitdirectory = true;
+        i.onchange = () => res(Array.from(i.files || []));
+        i.click();
+      });
+      if (!files2.length) return;
+      const map = new Map(files2.map((f) => [f.name, f]));
+      let done = 0, miss = 0;
+      toast("사진을 넣는 중…", 3e3);
+      for (const it of legacyItems()) {
+        const left = [];
+        for (const name of it.images_legacy) {
+          const f = map.get(String(name).split(/[\\/]/).pop());
+          if (!f) {
+            left.push(name);
+            miss++;
+            continue;
+          }
+          try {
+            const r = await shrinkImage(f, 1600, 0.85, false);
+            const key = "img_web_" + newId("m");
+            await imgPut(key, r.blob);
+            it.images = (it.images || []).concat(key);
+            done++;
+          } catch (e) {
+            left.push(name);
+            miss++;
+          }
+        }
+        if (left.length) it.images_legacy = left;
+        else delete it.images_legacy;
+      }
+      save("import");
+      toast("사진 " + done + "장을 붙였습니다" + (miss ? " · 못 찾은 사진 " + miss + "장" : ""), 5e3);
+      drawPhotos(page);
+    };
+  }
 
   // js/app.js
   init_config();
@@ -4509,7 +5188,7 @@ ${MASK_NOTE}`;
       </div>
       <div class="ld-art"><div class="ld-bubble">안녕하세요! 파일을 저한테<br>끌어 놓아 보세요 😊</div><img src="assets/avatar/m_wave.png" alt="비서 바이브"><img class="m" src="assets/avatar/f_ok.png" alt="비서 비비"></div>
     </section>
-    <section class="ld-feats">${FEATURES.map(([i, t, d]) => '<div class="ld-feat"><span>' + i + "</span><b>" + t + "</b><p>" + d + "</p></div>").join("")}</section>
+    <section class="ld-feats">${FEATURES.map(([i, t2, d]) => '<div class="ld-feat"><span>' + i + "</span><b>" + t2 + "</b><p>" + d + "</p></div>").join("")}</section>
     <section class="ld-steps"><h2>이렇게 시작합니다</h2><ol>
       <li><b>데모로 둘러보기</b> 예시 자료로 모든 기능을 눌러 봅니다.</li>
       <li><b>내 이름 등록</b> 이름·부르는 말·소속을 넣으면 비서가 그렇게 불러 줍니다(이 브라우저에만 저장).</li>
@@ -4606,12 +5285,12 @@ ${MASK_NOTE}`;
   init_util();
   async function seedDemo() {
     await resetAll();
-    const t = /* @__PURE__ */ new Date();
-    const d = (n) => ymd(addDays(t, n));
+    const t2 = /* @__PURE__ */ new Date();
+    const d = (n) => ymd(addDays(t2, n));
     const it = (o) => ({ id: newId("d"), body: "", time: "", end_date: "", place: "", prio: "보통", done: false, hidden: false, link_id: "", repeat: "", images: [], ts: nowStamp(), ...o });
     state.settings.userName = "체험";
     state.settings.userCall = "선생님";
-    state.settings.avatarOn = true;
+    state.settings.avatarOn = !/Android|iPhone|Mobile/i.test(navigator.userAgent || "");
     state.deadlines = [
       it({ title: "2027학년도 학교운동부 운영계획 제출", date: d(2), time: "18:00", prio: "높음", body: "업무관리시스템으로 제출" }),
       it({ title: "체육꿈나무 운영비 정산보고서 취합", date: d(5), time: "17:00" }),
@@ -4671,12 +5350,16 @@ ${MASK_NOTE}`;
     settings: { label: "설정·백업", icon: "⚙", group: "관리", render: renderSettings, sticky: true }
   };
   var current = "home";
+  var IS_PHONE = window.matchMedia("(max-width: 820px)").matches && /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
+  var PHONE_HIDE = ["gongmun", "files"];
+  var TABS = [["home", "🏠", "홈"], ["schedule", "📅", "일정"], ["deadline", "⏰", "마감"], ["task", "☑", "업무"], ["memo", "📝", "메모"]];
   var main = () => $("#main");
   function buildNav() {
     const nav4 = $("#nav");
     nav4.innerHTML = "";
     let g = null;
     for (const [k, v] of Object.entries(VIEWS)) {
+      if (IS_PHONE && PHONE_HIDE.includes(k)) continue;
       if (v.group !== g) {
         g = v.group;
         if (g) nav4.appendChild(h('<div class="nav-group">' + g + "</div>"));
@@ -4688,6 +5371,11 @@ ${MASK_NOTE}`;
     for (const s of AI_SITES) nav4.appendChild(h('<a class="nav-btn ext" style="--c:' + s.color + '" href="' + s.url + '" target="_blank" rel="noopener"><span class="ni dot"></span><span class="nl">' + s.name + " ↗</span></a>"));
     nav4.appendChild(h('<a class="nav-credit" href="' + APP.instaUrl + '" target="_blank" rel="noopener">✦ ' + APP.credit + "<small>" + fullName() + " v" + APP.version + "</small></a>"));
     updateBadges();
+    if (IS_PHONE && !document.getElementById("tabbar")) {
+      document.body.classList.add("phone");
+      const bar = h('<nav id="tabbar">' + TABS.map(([k, i, l]) => '<a href="#' + k + '" data-v="' + k + '"><span>' + i + "</span>" + l + "</a>").join("") + "</nav>");
+      document.body.appendChild(bar);
+    }
   }
   function updateBadges() {
     for (const [k, v] of Object.entries(VIEWS)) {
@@ -4699,13 +5387,13 @@ ${MASK_NOTE}`;
     }
   }
   function go(view) {
-    if (!VIEWS[view]) view = "home";
+    if (!VIEWS[view] || IS_PHONE && PHONE_HIDE.includes(view)) view = "home";
     if (location.hash !== "#" + view) {
       location.hash = view;
       return;
     }
     current = view;
-    $$(".nav-btn").forEach((b) => b.classList.toggle("on", b.dataset.v === view));
+    $$(".nav-btn, #tabbar a").forEach((b) => b.classList.toggle("on", b.dataset.v === view));
     document.title = VIEWS[view].label + " · " + fullName();
     main().scrollTop = 0;
     VIEWS[view].render(main());
@@ -4730,6 +5418,7 @@ ${MASK_NOTE}`;
     <a class="brand" href="#home"><img src="assets/icon.svg" alt=""><b>${APP.name}</b><span>${APP.sub}</span></a>
     <a class="made" href="${APP.instaUrl}" target="_blank" rel="noopener">${APP.credit}</a>
     <span class="grow"></span><span class="clock" data-clock></span>
+    <button class="btn sm sync-btn" data-sync title="폰·PC 동기화" hidden>☁</button>
     <button class="btn sm" data-quick title="붙여넣어 등록 (Alt+N)">＋ 빠른 등록</button>
     <button class="btn sm" data-av title="화면 비서 켜기/끄기"></button>`;
     $("[data-menu]", hd).onclick = () => document.body.classList.toggle("nav-open");
@@ -4744,6 +5433,16 @@ ${MASK_NOTE}`;
     };
     drawAv();
     $("[data-quick]", hd).onclick = quickAdd;
+    const sb = $("[data-sync]", hd);
+    const drawSync2 = (s) => {
+      sb.hidden = !isConnected();
+      sb.className = "btn sm sync-btn " + (s ? s.state : "");
+      sb.textContent = s && s.state === "busy" ? "⟳ 동기화 중" : s && s.state === "err" ? "☁ 동기화 오류" : "☁ 동기화됨";
+      sb.title = s && s.msg ? s.msg : "마지막 동기화: " + (state.settings.lastSync || "-") + " (누르면 지금 동기화)";
+    };
+    sb.onclick = () => syncNow();
+    onSyncStatus(drawSync2);
+    drawSync2(null);
     const clock = $("[data-clock]", hd);
     const tick2 = () => {
       const d = /* @__PURE__ */ new Date();
@@ -4755,8 +5454,8 @@ ${MASK_NOTE}`;
   async function quickAdd() {
     const { openModal: openModal2 } = await Promise.resolve().then(() => (init_util(), util_exports));
     const body = h('<div><textarea class="inp" rows="6" style="width:100%" placeholder="공문·메시지를 붙여 넣거나 짧게 적으세요. 예) 금요일 15시 교육청 회의"></textarea></div>');
-    const t = await openModal2({ title: "빠른 등록", body, buttons: [{ label: "취소", value: null }, { label: "정리하기", kind: "primary", onClick: (b) => $("textarea", b).value }] });
-    if (t && t.trim()) pasteClassify(t);
+    const t2 = await openModal2({ title: "빠른 등록", body, buttons: [{ label: "취소", value: null }, { label: "정리하기", kind: "primary", onClick: (b) => $("textarea", b).value }] });
+    if (t2 && t2.trim()) pasteClassify(t2);
   }
   function globalDrop() {
     let dc = 0;
@@ -4782,15 +5481,15 @@ ${MASK_NOTE}`;
         openFileActions(fs);
         return;
       }
-      const t = e.target;
-      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+      const t2 = e.target;
+      if (t2 && (t2.tagName === "INPUT" || t2.tagName === "TEXTAREA" || t2.isContentEditable)) return;
       e.preventDefault();
       const txt = e.dataTransfer.getData("text/plain");
       if (txt && txt.trim().length > 2 && !document.querySelector(".modal-back")) pasteClassify(txt);
     });
     document.addEventListener("paste", (e) => {
-      const t = e.target;
-      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable || t.closest("[data-drop]"))) return;
+      const t2 = e.target;
+      if (t2 && (t2.tagName === "INPUT" || t2.tagName === "TEXTAREA" || t2.isContentEditable || t2.closest("[data-drop]"))) return;
       if (document.querySelector(".modal-back")) return;
       const fs = Array.from(e.clipboardData.files || []);
       if (fs.length) {
@@ -4822,19 +5521,19 @@ ${MASK_NOTE}`;
   }
   function checkAlarms() {
     if (!state.settings.notify) return;
-    const now = /* @__PURE__ */ new Date(), t = todayStr();
+    const now = /* @__PURE__ */ new Date(), t2 = todayStr();
     const nowMin = now.getHours() * 60 + now.getMinutes();
     const pre = +state.settings.preAlertMin || 0;
     for (const x of state.schedules) {
-      if (x.done || x.hidden || x.date !== t || !x.time) continue;
+      if (x.done || x.hidden || x.date !== t2 || !x.time) continue;
       const [hh, mm] = x.time.split(":").map(Number);
       const m = hh * 60 + mm;
-      if (pre && nowMin >= m - pre && nowMin < m) notify("pre_" + x.id + t, "⏰ " + (m - nowMin) + "분 뒤 일정", x.time + " " + clip(x.title, 40) + (x.place ? " · " + x.place : ""));
-      if (nowMin >= m && nowMin < m + 2) notify("on_" + x.id + t, "📅 지금 일정", x.time + " " + clip(x.title, 40));
+      if (pre && nowMin >= m - pre && nowMin < m) notify("pre_" + x.id + t2, "⏰ " + (m - nowMin) + "분 뒤 일정", x.time + " " + clip(x.title, 40) + (x.place ? " · " + x.place : ""));
+      if (nowMin >= m && nowMin < m + 2) notify("on_" + x.id + t2, "📅 지금 일정", x.time + " " + clip(x.title, 40));
     }
     if (now.getHours() >= 9) {
-      const dl = state.deadlines.filter((x) => !x.done && !x.hidden && x.date === t);
-      if (dl.length) notify("dl_" + t, "📌 오늘 마감 " + dl.length + "건", dl.slice(0, 3).map((x) => "· " + clip(x.title, 30) + (x.time ? " " + x.time : "")).join("\n"));
+      const dl = state.deadlines.filter((x) => !x.done && !x.hidden && x.date === t2);
+      if (dl.length) notify("dl_" + t2, "📌 오늘 마감 " + dl.length + "건", dl.slice(0, 3).map((x) => "· " + clip(x.title, 30) + (x.time ? " " + x.time : "")).join("\n"));
     }
   }
   function boot() {
@@ -4848,6 +5547,7 @@ ${MASK_NOTE}`;
     onChange((reason) => rerender(reason));
     window.addEventListener("hashchange", () => {
       if (location.hash === "#intro") return showLanding(() => go("home"));
+      if (location.hash.startsWith("#sync=")) return handleConnectHash(location.hash);
       go(location.hash.slice(1));
     });
     window.addEventListener("beforeunload", () => {
@@ -4897,8 +5597,14 @@ ${MASK_NOTE}`;
       boot();
       return;
     }
-    const begin = () => {
-      if (!$("#top").children.length) boot();
+    const syncHash = location.hash.startsWith("#sync=") ? location.hash : "";
+    if (syncHash) localStorage.setItem("admin_desk_started", "1");
+    const begin = async () => {
+      if (!$("#top").children.length) {
+        boot();
+        initAutoSync(onChange);
+      }
+      if (syncHash) await handleConnectHash(syncHash);
       if (!state.settings.onboarded) setTimeout(() => onboarding(go), 300);
     };
     if (!hasStarted() || location.hash === "#intro") showLanding(begin);
