@@ -347,7 +347,7 @@
         sub: "Admin Desk",
         tagline: "교육행정 업무 데스크 · 행정직·관리직용",
         version: "1.0",
-        build: "1207.2102",
+        build: "1207.2131",
         // 묶을 때 날짜·시각이 들어갑니다(새 버전이 적용됐는지 확인용)
         credit: "Made by SmartVibe",
         maker: "SmartVibe",
@@ -3430,7 +3430,7 @@
     const page = h(`<div class="page home">
     <div class="hero"><div><div class="hero-date">${now.getFullYear()}. ${now.getMonth() + 1}. ${now.getDate()}.(${weekdayKo(now)})</div>
       <h2>${esc(nm ? nm + " " + (state.settings.userCall || "선생님") : "오늘")}, 무엇부터 할까요?</h2>
-      <div class="stats"><span><b>${todaySc.length}</b>오늘 일정</span><span><b>${week.length}</b>7일 안 마감</span><span><b>${tasks.length}</b>할 일</span><span class="${overdue.length ? "red" : ""}"><b>${overdue.length}</b>기한 지남</span></div></div>
+      <div class="stats"><button data-stat="schedule" title="일정(달력)으로 가기"><b>${todaySc.length}</b>오늘 일정</button><button data-stat="deadline" title="마감 목록으로 가기"><b>${week.length}</b>7일 안 마감</button><button data-stat="task" title="업무 목록으로 가기"><b>${tasks.length}</b>할 일</button><button data-stat="over" class="${overdue.length ? "red" : ""}" title="기한 지난 일 보기"><b>${overdue.length}</b>기한 지남</button></div></div>
       <div class="hero-links pc-only">
         <button class="tile" data-go="gongmun"><span>📄</span><b>공문 작업실</b><small>AI 작성·수정·점검</small></button>
         <button class="tile" data-go="files"><span>🧰</span><b>파일 도구</b><small>용량 줄이기·PDF·합치기</small></button>
@@ -3468,6 +3468,12 @@
     fill("tk", tasks.filter((x) => !todayList.some((e) => e[1] === x)), "업무", "할 일이 없습니다.");
     fill("ov", live(state.memos).sort((a, b) => b.pinned - a.pinned || String(b.ts).localeCompare(String(a.ts))).slice(0, 4), "메모", "메모가 없습니다.");
     $$("[data-go]", page).forEach((b) => b.onclick = () => nav2(b.dataset.go));
+    $$("[data-stat]", page).forEach((b) => b.onclick = () => {
+      const k = b.dataset.stat;
+      if (k !== "over") return nav2(k);
+      if (!overdue.length) return toast("기한 지난 일이 없어요 👍");
+      showList("⚠ 기한 지난 일 " + overdue.length + "건", overdue.sort((a, b2) => a.date.localeCompare(b2.date)).map((x) => [state.deadlines.includes(x) ? "마감" : "업무", x]));
+    });
     const ta = $("[data-paste]", page);
     const go2 = () => {
       if (ta.value.trim()) {
@@ -3480,6 +3486,21 @@
       if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) go2();
     });
     $("[data-new]", page).onclick = () => editItem("업무", null);
+  }
+  function showList(title, pairs) {
+    const body = h('<div class="list-modal"></div>');
+    const draw = () => {
+      body.innerHTML = "";
+      const live2 = pairs.filter(([, x]) => !x.done);
+      if (!live2.length) {
+        body.innerHTML = '<p class="muted">모두 처리했어요 👍</p>';
+        return;
+      }
+      live2.forEach(([k, x]) => body.appendChild(itemCard(x, k, { body: false, showKind: true })));
+    };
+    draw();
+    const off = onChange(() => setTimeout(draw, 0));
+    openModal({ title, body, wide: true, buttons: [{ label: "닫기", value: null }] }).then(off);
   }
   var listFilter = { 마감: { show: "open", q: "" }, 업무: { show: "open", q: "" } };
   function renderList(el, kind) {

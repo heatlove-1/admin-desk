@@ -129,7 +129,10 @@ details summary { cursor: pointer; color: var(--sub); font-size: .9em; margin: 8
 .hero-date { opacity: .9; font-weight: 600 }
 .hero h2 { color: #fff; margin: 4px 0 12px }
 .stats { display: flex; gap: 10px; flex-wrap: wrap }
-.stats span { background: rgba(255, 255, 255, .17); border: 1px solid rgba(255, 255, 255, .3); padding: 6px 12px; border-radius: 12px; font-size: .86em }
+.stats span, .stats button { background: rgba(255, 255, 255, .17); border: 1px solid rgba(255, 255, 255, .3); padding: 6px 12px; border-radius: 12px; font-size: .86em; color: inherit; font-family: inherit; cursor: pointer; transition: background .15s, transform .15s }
+.stats button:hover { background: rgba(255, 255, 255, .3); transform: translateY(-1px) }
+.stats button.red:hover { background: rgba(220, 38, 38, .6) }
+.list-modal { display: flex; flex-direction: column; gap: 8px }
 .stats b { font-size: 1.3em; margin-right: 5px }
 .stats .red { background: rgba(220, 38, 38, .45) }
 .hero-links { display: flex; gap: 10px; flex-wrap: wrap }
