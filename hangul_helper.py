@@ -28,7 +28,7 @@ import urllib.parse
 import uuid
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-VERSION = "1.2"
+VERSION = "1.3"
 PORT = 8765
 ALLOWED_ORIGINS = [
     "https://heatlove-1.github.io",
@@ -72,9 +72,36 @@ def msgbox(text, title="AD 한글 도우미", yesno=False):
         return False
 
 
+INSTALLED = None      # 자동 실행에 쓸 exe 위치(다운로드 폴더 대신 고정된 곳)
+
+
+def install_copy():
+    """받은 exe를 고정된 곳(%LOCALAPPDATA%\\AD_Helper)에 복사해 둡니다.
+    다운로드 폴더의 파일을 지우거나 옮겨도 컴퓨터를 켤 때 비서가 뜹니다."""
+    src = sys.executable
+    if not FROZEN or os.name != "nt":
+        return src
+    dst_dir = os.path.join(os.environ.get("LOCALAPPDATA") or tempfile.gettempdir(), "AD_Helper")
+    dst = os.path.join(dst_dir, "AD-Hangul-Helper.exe")
+    if os.path.normcase(os.path.abspath(src)) == os.path.normcase(dst):
+        return dst
+    try:
+        os.makedirs(dst_dir, exist_ok=True)
+        for _ in range(8):
+            try:
+                shutil.copy2(src, dst)
+                log("자동 실행용으로 복사했습니다: " + dst)
+                return dst
+            except PermissionError:
+                time.sleep(0.5)       # 예전 도우미가 아직 닫히는 중
+    except Exception as e:
+        log("복사 실패(받은 위치 그대로 씀): %s" % e)
+    return src
+
+
 def run_command():
     if FROZEN:
-        return '"%s" --quiet' % sys.executable
+        return '"%s" --quiet' % (INSTALLED or sys.executable)
     return '"%s" "%s" --quiet' % (sys.executable.replace("python.exe", "pythonw.exe"), os.path.abspath(__file__))
 
 
@@ -475,7 +502,7 @@ def _local_get(path):
 
 
 def main():
-    global PORT, BRIDGE
+    global PORT, BRIDGE, INSTALLED
     for a in sys.argv[1:]:
         if a.isdigit():
             PORT = int(a)
@@ -511,7 +538,8 @@ def main():
     # 처음 실행(exe)이면 묻지 않고 '컴퓨터 켤 때 자동 실행'을 켭니다(비서 오른쪽 클릭 메뉴에서 끌 수 있음).
     first = False
     if FROZEN and os.name == "nt":
-        flag = os.path.join(os.environ.get("APPDATA", tempfile.gettempdir()), "AD_hangul_helper_asked")
+        INSTALLED = install_copy()
+        flag = os.path.join(os.environ.get("APPDATA", tempfile.gettempdir()), "AD_helper_v12_started")
         if not os.path.exists(flag):
             first = True
             try:
@@ -524,7 +552,7 @@ def main():
                 log("자동 실행 설정 실패: %s" % e)
         elif autostart_get():
             try:
-                autostart_set(True)     # exe를 옮겼으면 새 위치로 고쳐 둠
+                autostart_set(True)     # 늘 고정된 곳의 exe를 가리키게
             except Exception:
                 pass
     th = threading.Thread(target=srv.serve_forever, daemon=True)
