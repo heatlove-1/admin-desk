@@ -497,3 +497,36 @@ body.phone .item-side { width: 100%; justify-content: flex-end }
 .av-row .chk:hover { background: var(--ok); border-color: var(--ok); color: #fff }
 .av-more { font-size: .74em; color: var(--sub); text-align: center; padding: 4px }
 .av-empty { text-align: center; color: var(--sub); padding: 16px 0 }
+/* 항목 카드: 넓으면 한 줄, 좁으면(메모 칸·달력 옆) 버튼을 아래 줄로 */
+.item { display: block; padding: 0; container-type: inline-size }
+.item-in { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; grid-template-areas: "chk main side"; gap: 6px 10px; align-items: start; padding: 10px 10px 10px 12px }
+.item-in > .chk { grid-area: chk }
+.item-in > .item-main { grid-area: main }
+.item-in > .item-side { grid-area: side; flex-wrap: wrap; justify-content: flex-end }
+.item-title { word-break: keep-all; overflow-wrap: anywhere }
+@container (max-width: 560px) {
+  .item-in { grid-template-areas: "chk main" ". side"; grid-template-columns: 22px minmax(0, 1fr) }
+  .item-in > .item-side { justify-content: flex-start; margin-top: -2px }
+}
+body.phone .item-in { grid-template-areas: "chk main" ". side"; grid-template-columns: 22px minmax(0, 1fr) }
+body.phone .item-side { width: auto }
+/* 메모: 넓은 카드, 긴 글은 접기 */
+.memo-grid { grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)) }
+.item.memo .item-title { font-size: 1.02em }
+.item.memo .item-body { color: var(--fg); opacity: .85; line-height: 1.6; white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere }
+.item-body.fold { display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden }
+.more-btn { margin-top: 4px }
+@media (max-width: 900px) { .memo-grid { grid-template-columns: 1fr } }
+.memo-grid { align-items: start }
+.cal-side .addbar, .cal-side .addbar .row { min-width: 0; width: 100% }
+.cal-side .addbar input.inp { min-width: 0; width: 100% }
+.cal-side .addbar .row input.inp { flex: 1 1 0; width: 0 }
+.cal-side .addbar select.inp { flex: 0 0 110px; width: 110px }
+.clickable { cursor: pointer }
+.item-title.clickable:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 3px }
+.ev { cursor: pointer }
+.ev:hover { outline: 1px solid var(--accent) }
+.detail .dt-meta { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 6px 12px; padding: 12px 14px; background: var(--soft); border-radius: 12px; font-size: .92em }
+.detail .dt-meta span { color: var(--sub) }
+.detail .dt-body { margin-top: 12px; white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere; line-height: 1.7; max-height: 55vh; overflow: auto; user-select: text; padding: 4px 2px }
+.thumbs.big img { width: 120px; height: 120px }

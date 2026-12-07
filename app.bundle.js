@@ -334,7 +334,7 @@
         sub: "Admin Desk",
         tagline: "교육행정 업무 데스크 · 행정직·관리직용",
         version: "1.0",
-        build: "1207.1813",
+        build: "1207.1819",
         // 묶을 때 날짜·시각이 들어갑니다(새 버전이 적용됐는지 확인용)
         credit: "Made by SmartVibe",
         maker: "SmartVibe",
@@ -2188,6 +2188,10 @@
       nav(b.dataset.go);
       closePanel();
     });
+    panel.querySelectorAll(".av-txt").forEach((t3) => {
+      t3.style.cursor = "pointer";
+      t3.onclick = () => window.dispatchEvent(new CustomEvent("desk:open", { detail: t3.closest("[data-id]").dataset.id }));
+    });
     const ta = $(".av-in", panel);
     ta.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && ta.value.trim()) {
@@ -2719,17 +2723,76 @@
     if (r.v === "m1") return snooze(it, 0, ymd(new Date(today.getFullYear(), today.getMonth() + 1, 1)));
     snooze(it, +r.v);
   }
+  async function showDetail(it, kind) {
+    const linked = [...state.deadlines, ...state.schedules, ...state.tasks].find((x) => x !== it && (x.link_id === it.id || it.link_id && x.id === it.link_id));
+    const rows = [
+      ["종류", kind + (it.done ? " · ✅ 완료" : "")],
+      ["날짜", it.date ? dateLabel(it.date) + (it.end_date ? " ~ " + dateLabel(it.end_date) : "") + "  " + ddayText(it.date) : ""],
+      ["시간", it.time],
+      ["장소", it.place],
+      ["중요도", it.prio && it.prio !== "보통" ? it.prio : ""],
+      ["반복", it.repeat],
+      ["연결", linked ? (state.deadlines.includes(linked) ? "마감" : state.schedules.includes(linked) ? "일정" : "업무") + " · " + linked.title : ""],
+      ["등록", it.ts]
+    ].filter((r2) => r2[1]);
+    const body = h(`<div class="detail">
+    <div class="dt-meta">${rows.map(([k, v]) => "<span>" + esc(k) + "</span><b>" + esc(v) + "</b>").join("")}</div>
+    <div class="dt-body">${it.body ? esc(it.body) : '<span class="muted">내용 없음 — [고치기]에서 넣을 수 있어요.</span>'}</div>
+    <div class="thumbs big" data-th></div>
+  </div>`);
+    if ((it.images || []).length) loadThumbs($("[data-th]", body), it.images);
+    const live2 = !it.done && kind !== "메모";
+    const r = await openModal({
+      title: it.title || "(제목 없음)",
+      body,
+      wide: true,
+      buttons: [
+        ...it.body ? [{ label: "내용 복사", onClick: async () => {
+          await copyText(it.body);
+          toast("복사했습니다.");
+          return false;
+        } }] : [],
+        ...live2 ? [{ label: "내일로", value: "s1" }, { label: "+1주", value: "s7" }] : [],
+        ...kind !== "메모" ? [{ label: it.done ? "완료 취소" : "✓ 완료", value: "done" }] : [],
+        { label: "✎ 고치기", kind: "primary", value: "edit" }
+      ]
+    });
+    if (r === "edit") editItem(kind, it);
+    if (r === "done") toggleDone(it, kind);
+    if (r === "s1") snooze(it, 1);
+    if (r === "s7") snooze(it, 7);
+  }
+  window.addEventListener("desk:open", (e) => {
+    const f = findIt(e.detail);
+    if (f) showDetail(f.item, f.kind);
+  });
+  function findIt(id) {
+    for (const [k, key] of [["마감", "deadlines"], ["일정", "schedules"], ["업무", "tasks"], ["메모", "memos"]]) {
+      const it = state[key].find((x) => x.id === id);
+      if (it) return { kind: k, item: it };
+    }
+    return null;
+  }
   function itemCard(it, kind, opt = {}) {
     const t2 = todayStr();
     const over = !it.done && it.date && it.date < t2 && kind !== "일정" && kind !== "메모";
     const dd = it.date && kind !== "메모" ? ddayText(it.date) : "";
     const meta = [it.date ? dateLabel(it.date) + (it.end_date ? "~" + dateLabel(it.end_date) : "") : "", it.time, it.place, it.repeat ? "🔁" + it.repeat : ""].filter(Boolean).join(" · ");
-    const el = h('<div class="item p' + (PR[it.prio] ?? 2) + (it.done ? " done" : "") + (over ? " over" : "") + '"><button class="chk" title="완료">' + (it.done ? "✓" : "") + '</button><div class="item-main"><div class="item-title"></div><div class="item-meta"></div>' + (it.body && opt.body !== false ? '<div class="item-body"></div>' : "") + '<div class="thumbs"></div></div><div class="item-side">' + (dd ? '<span class="dd' + (over ? " red" : dd === "D-DAY" ? " today" : "") + '">' + dd + "</span>" : "") + (it.prio && it.prio !== "보통" && kind !== "메모" ? '<span class="pr">' + it.prio + "</span>" : "") + (!it.done && kind !== "메모" ? '<span class="snz-btns"><button class="btn xs" data-s1 title="내일로 미루기">내일</button><button class="btn xs" data-s7 title="1주 뒤로 미루기">+1주</button><button class="btn xs" data-sx title="날짜 골라 미루기">⋯</button></span>' : "") + '<button class="icon-btn" data-e title="고치기">✎</button><button class="icon-btn" data-d title="지우기">🗑</button></div></div>');
+    const el = h('<div class="item p' + (PR[it.prio] ?? 2) + (it.done ? " done" : "") + (over ? " over" : "") + (kind === "메모" ? " memo" : "") + '"><div class="item-in"><button class="chk" title="완료">' + (it.done ? "✓" : "") + '</button><div class="item-main"><div class="item-title"></div><div class="item-meta"></div>' + (it.body && opt.body !== false ? '<div class="item-body"></div>' : "") + '<div class="thumbs"></div></div><div class="item-side">' + (dd ? '<span class="dd' + (over ? " red" : dd === "D-DAY" ? " today" : "") + '">' + dd + "</span>" : "") + (it.prio && it.prio !== "보통" && kind !== "메모" ? '<span class="pr">' + it.prio + "</span>" : "") + (!it.done && kind !== "메모" ? '<span class="snz-btns"><button class="btn xs" data-s1 title="내일로 미루기">내일</button><button class="btn xs" data-s7 title="1주 뒤로 미루기">+1주</button><button class="btn xs" data-sx title="날짜 골라 미루기">⋯</button></span>' : "") + '<button class="icon-btn" data-e title="고치기">✎</button><button class="icon-btn" data-d title="지우기">🗑</button></div></div></div>');
     $(".item-title", el).textContent = it.title || "(제목 없음)";
     $(".item-meta", el).textContent = [kind && opt.showKind ? kind : "", meta].filter(Boolean).join(" · ");
     if (it.body && opt.body !== false) $(".item-body", el).textContent = clip(it.body, 160);
     $(".chk", el).onclick = () => toggleDone(it, kind);
     $("[data-e]", el).onclick = () => editItem(kind, it);
+    const tt = $(".item-title", el);
+    tt.classList.add("clickable");
+    tt.title = "눌러서 자세히 보기";
+    tt.onclick = () => showDetail(it, kind);
+    const mt = $(".item-meta", el);
+    if (mt) {
+      mt.classList.add("clickable");
+      mt.onclick = () => showDetail(it, kind);
+    }
     if ($("[data-s1]", el)) {
       $("[data-s1]", el).onclick = () => snooze(it, 1);
       $("[data-s7]", el).onclick = () => snooze(it, 7);
@@ -3171,7 +3234,15 @@
       const items = (byDay[ds] || []).sort((a, b) => (a[1].time || "99").localeCompare(b[1].time || "99"));
       const hn = holidayName(ds);
       const cell2 = h('<div class="cal-d' + (d.getMonth() !== m ? " out" : "") + (ds === t2 ? " today" : "") + (ds === calSel ? " sel" : "") + (d.getDay() === 0 || hn ? " sun" : d.getDay() === 6 ? " sat" : "") + '"><span class="n">' + d.getDate() + "</span>" + (hn ? '<span class="hol-n">' + esc(hn) + "</span>" : "") + "</div>");
-      items.slice(0, 4).forEach(([k, x]) => cell2.appendChild(h('<div class="ev k-' + k + (x.done ? " done" : "") + '">' + esc((x.time ? x.time + " " : "") + x.title) + "</div>")));
+      items.slice(0, 4).forEach(([k, x]) => {
+        const ev = h('<div class="ev k-' + k + (x.done ? " done" : "") + '" title="' + esc(x.title) + '">' + esc((x.time ? x.time + " " : "") + x.title) + "</div>");
+        ev.onclick = (e) => {
+          e.stopPropagation();
+          calSel = ds;
+          showDetail(x, k);
+        };
+        cell2.appendChild(ev);
+      });
       if (items.length > 4) cell2.appendChild(h('<div class="ev more">+' + (items.length - 4) + "</div>"));
       cell2.onclick = () => {
         calSel = ds;
@@ -3302,7 +3373,19 @@
           toast("복사했습니다.");
         };
         $(".item-side", c).prepend(pin, cp);
-        if (x.body) $(".item-body", c).textContent = clip(x.body, 400);
+        if (x.body) {
+          const bodyEl = $(".item-body", c);
+          bodyEl.textContent = x.body;
+          if (x.body.length > 220 || x.body.split("\n").length > 6) {
+            bodyEl.classList.add("fold");
+            const more = h('<button class="btn xs more-btn">더 보기 ▾</button>');
+            more.onclick = () => {
+              const open = bodyEl.classList.toggle("fold");
+              more.textContent = open ? "더 보기 ▾" : "접기 ▴";
+            };
+            bodyEl.after(more);
+          }
+        }
         box.appendChild(c);
       }
     };
