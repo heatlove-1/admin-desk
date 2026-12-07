@@ -19,6 +19,7 @@
   __export(util_exports, {
     $: () => $,
     $$: () => $$,
+    UI: () => UI,
     WD: () => WD,
     addDays: () => addDays,
     baseName: () => baseName,
@@ -136,10 +137,11 @@
     };
   }
   function toast(msg, ms = 2200) {
-    let box = $("#toastBox");
+    const d = hostDoc();
+    let box = d.getElementById("toastBox");
     if (!box) {
       box = h('<div id="toastBox"></div>');
-      document.body.appendChild(box);
+      d.body.appendChild(box);
     }
     const el = h('<div class="toast"></div>');
     el.textContent = msg;
@@ -150,6 +152,7 @@
     }, ms);
   }
   function openModal(opt) {
+    const doc = hostDoc();
     return new Promise((resolve) => {
       const wrap = h('<div class="modal-back"><div class="modal' + (opt.wide ? " wide" : "") + '"><div class="modal-head"><b></b><button class="icon-btn" data-x title="닫기">✕</button></div><div class="modal-body"></div><div class="modal-foot"></div></div></div>');
       $(".modal-head b", wrap).textContent = opt.title || "";
@@ -162,7 +165,8 @@
         if (closed) return;
         closed = true;
         wrap.remove();
-        document.removeEventListener("keydown", onKey);
+        doc.removeEventListener("keydown", onKey);
+        if (UI.onModal) UI.onModal(doc);
         resolve(v);
       };
       for (const b of opt.buttons || [{ label: "닫기", value: null }]) {
@@ -180,12 +184,13 @@
       const onKey = (e) => {
         if (e.key === "Escape") close(null);
       };
-      document.addEventListener("keydown", onKey);
+      doc.addEventListener("keydown", onKey);
       $("[data-x]", wrap).onclick = () => close(null);
       wrap.addEventListener("mousedown", (e) => {
         if (e.target === wrap) close(null);
       });
-      document.body.appendChild(wrap);
+      doc.body.appendChild(wrap);
+      if (UI.onModal) UI.onModal(doc);
       const f = $("input,textarea,select", body);
       if (f && opt.focus !== false) setTimeout(() => f.focus(), 30);
       if (opt.onOpen) opt.onOpen(body, close);
@@ -317,11 +322,19 @@
     const out = await new Promise((r) => cv.toBlob(r, type, quality));
     return { blob: out, w, h: hh, type };
   }
-  var seq, WD;
+  var seq, WD, UI, hostDoc;
   var init_util = __esm({
     "js/util.js"() {
       seq = 0;
       WD = "일월화수목금토";
+      UI = { host: () => document, onModal: null };
+      hostDoc = () => {
+        try {
+          return UI.host() || document;
+        } catch (e) {
+          return document;
+        }
+      };
     }
   });
 
@@ -334,7 +347,7 @@
         sub: "Admin Desk",
         tagline: "교육행정 업무 데스크 · 행정직·관리직용",
         version: "1.0",
-        build: "1207.1819",
+        build: "1207.1921",
         // 묶을 때 날짜·시각이 들어갑니다(새 버전이 적용됐는지 확인용)
         credit: "Made by SmartVibe",
         maker: "SmartVibe",
@@ -582,6 +595,7 @@
         theme: "light",
         fontSize: 15,
         avatarOn: true,
+        avatarPopAuto: true,
         avatarChar: "m",
         avatarName: "",
         userName: "",
@@ -602,7 +616,10 @@
         compressTargetMB: 10,
         aiLinks: true
       };
-      if (/Android|iPhone|Mobile/i.test(navigator.userAgent || "")) DEFAULT_SETTINGS.avatarOn = false;
+      if (/Android|iPhone|Mobile/i.test(navigator.userAgent || "")) {
+        DEFAULT_SETTINGS.avatarOn = false;
+        DEFAULT_SETTINGS.avatarPopAuto = false;
+      }
       state = {
         deadlines: [],
         schedules: [],
@@ -1934,7 +1951,7 @@
   var hold = 0;
   var timer = null;
   var IDLE = ["normal", "normal", "normal", "think", "coffee", "note", "search", "ok", "happy"];
-  var src = (e) => "assets/avatar/" + (state.settings.avatarChar === "f" ? "f" : "m") + "_" + e + ".png";
+  var src = (e) => new URL("assets/avatar/" + (state.settings.avatarChar === "f" ? "f" : "m") + "_" + e + ".png", location.href).href;
   var nav = () => {
   };
   function setNavigator(fn) {
@@ -1961,7 +1978,7 @@
       img.setPointerCapture(e.pointerId);
     });
     img.addEventListener("pointermove", (e) => {
-      if (!drag) return;
+      if (!drag || pipWin) return;
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
       if (Math.abs(dx) + Math.abs(dy) > 6) drag.moved = true;
       if (drag.moved) {
@@ -1973,7 +1990,7 @@
     });
     img.addEventListener("pointerup", () => {
       if (drag && !drag.moved) togglePanel();
-      else if (drag) {
+      else if (drag && !pipWin) {
         state.settings.avatarPos = { right: root.style.right, bottom: root.style.bottom };
         save("settings");
       }
@@ -2010,6 +2027,7 @@
       root.classList.remove("dropping");
       hold = 0;
       const files2 = Array.from(e.dataTransfer.files || []);
+      if (pipWin) lastDoc = pipWin.document;
       if (files2.length) {
         setExpr("ok", 2e3);
         say("파일 " + files2.length + "개를 받았어요. 무엇을 할까요?", 4);
@@ -2039,6 +2057,12 @@
     if (!state.settings.avatarOn && panel) closePanel();
   }
   function setAvatarOn(on) {
+    if (!on && pipWin) {
+      try {
+        pipWin.close();
+      } catch (e) {
+      }
+    }
     state.settings.avatarOn = on;
     save("settings");
     applyAvatar();
@@ -2141,6 +2165,7 @@
     if (panel) {
       panel.remove();
       panel = null;
+      fitPip();
     }
   }
   function openPanel() {
@@ -2149,7 +2174,7 @@
     const t2 = todayStr();
     const overdue = state.deadlines.concat(state.tasks).filter((x) => !x.done && !x.hidden && x.date && x.date < t2);
     panel = h(`<div class="av-panel">
-    <div class="av-head"><img src="${src("wave")}" alt=""><div><b>${esc(avatarName())}</b><small>${esc(call())}의 오늘</small></div><button class="icon-btn" data-x>✕</button></div>
+    <div class="av-head"><img src="${src("wave")}" alt=""><div><b>${esc(avatarName())}</b><small>${esc(call())}의 오늘</small></div><button class="btn sm ghost av-pin" data-pin title="${pipWin ? "바탕화면 창을 닫고 앱 안으로 돌아가기" : "브라우저를 내려도 바탕화면 맨 위에 비서가 떠 있어요"}">${pipWin ? "📥 앱 안으로" : "📌 바탕화면에 띄우기"}</button><button class="icon-btn" data-x>✕</button></div>
     <div class="av-body">
       <div class="av-sum">${[["일정", c.todaySc.length, "📅"], ["마감", c.todayDl.length, "⏰"], ["3일 안", c.soon.length, "⌛"], ["할 일", c.tasks.length, "☑"], ["지남", overdue.length, "⚠"]].map(([l, n, i]) => '<span class="' + (l === "지남" && n ? "warn" : n ? "" : "zero") + '">' + i + " " + l + " <b>" + n + "</b></span>").join("")}</div>
       ${group("지남", "⚠", "기한 지남", overdue, 5)}
@@ -2166,11 +2191,26 @@
       <div class="av-btns ai">${AI_SITES.map((s) => '<a class="btn sm" target="_blank" rel="noopener" href="' + s.url + '" style="--c:' + s.color + '">' + s.name + "</a>").join("")}</div>
       <div class="av-foot"><label class="small"><input type="radio" name="avc" value="m"> 바이브</label><label class="small"><input type="radio" name="avc" value="f"> 비비</label><span class="grow"></span><button class="btn sm ghost" data-off>비서 끄기</button></div>
     </div></div>`);
-    document.body.appendChild(panel);
-    const r = root.getBoundingClientRect();
-    panel.style.right = Math.max(8, window.innerWidth - r.right) + "px";
-    panel.style.bottom = Math.max(8, window.innerHeight - r.top + 6) + "px";
+    if (pipWin) {
+      panel.classList.add("in-pip");
+      pipWin.document.body.appendChild(panel);
+      fitPip();
+    } else {
+      document.body.appendChild(panel);
+      const r = root.getBoundingClientRect();
+      panel.style.right = Math.max(8, window.innerWidth - r.right) + "px";
+      panel.style.bottom = Math.max(8, window.innerHeight - r.top + 6) + "px";
+    }
     $("[data-x]", panel).onclick = closePanel;
+    $("[data-pin]", panel).onclick = () => {
+      if (pipWin) {
+        closePanel();
+        pipWin.close();
+      } else {
+        closePanel();
+        popOut();
+      }
+    };
     panel.querySelectorAll("[data-done]").forEach((b) => b.onclick = () => {
       const id = b.closest("[data-id]").dataset.id;
       for (const k of ["deadlines", "schedules", "tasks"]) {
@@ -2187,6 +2227,13 @@
     panel.querySelectorAll("[data-go]").forEach((b) => b.onclick = () => {
       nav(b.dataset.go);
       closePanel();
+      if (pipWin) {
+        try {
+          window.focus();
+        } catch (e) {
+        }
+        toast("앱 화면에서 열었어요. 작업 표시줄의 브라우저를 눌러 주세요.", 4e3);
+      }
     });
     panel.querySelectorAll(".av-txt").forEach((t3) => {
       t3.style.cursor = "pointer";
@@ -2211,6 +2258,133 @@
     });
     $("[data-off]", panel).onclick = () => setAvatarOn(false);
     setExpr("wave", 2e3);
+  }
+  var pipWin = null;
+  var lastDoc = document;
+  var SMALL = [230, 300];
+  var PANEL = [400, 640];
+  var MODAL = [600, 720];
+  var pipSupported = () => "documentPictureInPicture" in window;
+  var isPopped = () => !!pipWin;
+  var pipListeners = [];
+  function onPipChange(fn) {
+    pipListeners.push(fn);
+  }
+  UI.host = () => pipWin && lastDoc === pipWin.document ? pipWin.document : document;
+  UI.onModal = (d) => {
+    if (pipWin && d === pipWin.document) fitPip();
+  };
+  function syncTheme() {
+    if (!pipWin) return;
+    const a = document.documentElement, b = pipWin.document.documentElement;
+    b.setAttribute("style", a.getAttribute("style") || "");
+    b.className = a.className;
+  }
+  var wantSize = null;
+  function fitPip() {
+    if (!pipWin) return;
+    const d = pipWin.document;
+    const want = d.querySelector(".modal-back") ? MODAL : panel ? PANEL : SMALL;
+    wantSize = want;
+    tryResize();
+  }
+  function tryResize() {
+    if (!pipWin || !wantSize) return;
+    const [w, hh] = wantSize;
+    if (Math.abs(pipWin.outerWidth - w) < 8 && Math.abs(pipWin.outerHeight - hh) < 8) {
+      wantSize = null;
+      return;
+    }
+    try {
+      pipWin.resizeTo(w, hh);
+      wantSize = null;
+    } catch (e) {
+    }
+  }
+  async function popOut() {
+    if (pipWin) return;
+    if (!pipSupported()) {
+      toast("이 브라우저는 바탕화면 띄우기를 지원하지 않아요. 크롬 또는 엣지(최신)에서 써 주세요.", 6e3);
+      return;
+    }
+    if (!state.settings.avatarOn) setAvatarOn(true);
+    closePanel();
+    let w;
+    try {
+      w = await window.documentPictureInPicture.requestWindow({ width: SMALL[0], height: SMALL[1] });
+    } catch (e) {
+      toast("창을 띄우지 못했어요: 화면을 한 번 클릭한 뒤 다시 눌러 주세요.", 5e3);
+      return;
+    }
+    pipWin = w;
+    lastDoc = w.document;
+    const d = w.document;
+    d.title = "AD 비서";
+    for (const l of document.querySelectorAll("link[rel=stylesheet]")) {
+      const n = d.createElement("link");
+      n.rel = "stylesheet";
+      n.href = l.href;
+      d.head.appendChild(n);
+    }
+    for (const st of document.querySelectorAll("style")) d.head.appendChild(st.cloneNode(true));
+    syncTheme();
+    d.body.classList.add("pip-body");
+    root.classList.add("in-pip");
+    d.body.appendChild(root);
+    const mark = () => {
+      lastDoc = d;
+      setTimeout(tryResize, 0);
+    };
+    d.addEventListener("pointerdown", mark, true);
+    d.addEventListener("keydown", mark, true);
+    d.addEventListener("dragenter", () => {
+      lastDoc = d;
+    }, true);
+    d.addEventListener("paste", (e) => {
+      if (e.target.closest && e.target.closest("input,textarea,[contenteditable]")) return;
+      const t2 = e.clipboardData && e.clipboardData.getData("text/plain");
+      if (t2 && t2.trim()) {
+        e.preventDefault();
+        window.dispatchEvent(new CustomEvent("desk:paste", { detail: t2 }));
+      }
+    });
+    w.addEventListener("pagehide", () => {
+      for (const m of d.querySelectorAll(".modal-back")) m.querySelector("[data-x]")?.click();
+      if (panel && panel.ownerDocument === d) {
+        panel.remove();
+        panel = null;
+      }
+      root.classList.remove("in-pip");
+      document.body.appendChild(root);
+      pipWin = null;
+      lastDoc = document;
+      applyAvatar();
+      pipListeners.forEach((f) => f(false));
+    });
+    img.src = src(expr);
+    setExpr("wave", 2500);
+    say("여기 있을게요! 파일을 저한테 끌어 놓거나, 저를 눌러 오늘 할 일을 보세요.", 6);
+    pipListeners.forEach((f) => f(true));
+  }
+  function popIn() {
+    if (pipWin) pipWin.close();
+  }
+  new MutationObserver(syncTheme).observe(document.documentElement, { attributes: true, attributeFilter: ["style", "class"] });
+  window.addEventListener("focus", () => {
+    lastDoc = document;
+  });
+  document.addEventListener("pointerdown", () => {
+    lastDoc = document;
+  }, true);
+  function armAutoPop() {
+    if (!state.settings.avatarPopAuto || !pipSupported() || document.body.classList.contains("phone")) return;
+    const go2 = (e) => {
+      if (pipWin || !state.settings.avatarPopAuto || document.body.classList.contains("landing-on")) return;
+      if (e.target.closest && e.target.closest("[data-pin],[data-popav]")) return;
+      document.removeEventListener("pointerdown", go2, true);
+      popOut();
+    };
+    document.addEventListener("pointerdown", go2, true);
   }
 
   // js/views/desk.js
@@ -5563,6 +5737,9 @@ function out(o) {
      <label class="lbl">소속·부서</label><input class="inp" data-s="userDept" placeholder="예: 인성체육급식과">
      <label class="row gap"><input type="checkbox" data-c="avatarOn"> 화면 비서(아바타) 켜기</label>
      <div class="two"><div><label class="lbl">캐릭터</label><select class="inp" data-s="avatarChar"><option value="m">남 · 바이브</option><option value="f">여 · 비비</option></select></div><div><label class="lbl">비서 이름 <small>(비우면 바이브·비비)</small></label><input class="inp" data-s="avatarName" placeholder="바이브 / 비비"></div></div>
+     <div class="pop-box"><b>📌 바탕화면에 띄우기</b> <small class="muted">(크롬·엣지)</small>
+       <p class="muted small">브라우저를 작업 표시줄로 내려도 비서가 다른 프로그램 위에 작은 창으로 떠 있어요. 파일을 끌어 놓거나 글을 붙여 넣을 수 있어요.<br>※ AD 탭(창)을 <b>닫으면</b> 같이 닫혀요. 내려 두기(최소화)만 해 주세요.</p>
+       <div class="row gap"><button class="btn sm primary" data-popnow>지금 띄우기</button><label class="row gap small"><input type="checkbox" data-c="avatarPopAuto"> AD를 켜면 자동으로 띄우기 <small class="muted">(화면을 한 번 누르면 떠요)</small></label></div></div>
      <button class="btn sm" data-avreset>비서 위치 처음대로</button>
      <p class="muted small">이름은 이 브라우저에만 저장되고 AI에는 보내지 않습니다.</p></div>
    <div class="card"><h3>🎨 화면</h3>
@@ -5627,6 +5804,7 @@ function out(o) {
         if (i.dataset.c === "avatarOn") return setAvatarOn(i.checked);
         s[i.dataset.c] = i.checked;
         save("settings");
+        if (i.dataset.c === "avatarPopAuto" && i.checked) toast("다음부터 AD를 켜고 화면을 한 번 누르면 비서가 바탕화면에 떠요.", 4500);
         if (i.dataset.c === "notify" && i.checked && "Notification" in window && Notification.permission === "default") Notification.requestPermission();
       };
     });
@@ -5637,6 +5815,13 @@ function out(o) {
         save("settings");
       };
     });
+    {
+      const pn = $("[data-popnow]", page);
+      if (!pipSupported()) {
+        pn.disabled = true;
+        pn.textContent = "이 브라우저는 지원 안 함";
+      } else pn.onclick = () => popOut();
+    }
     $("[data-avreset]", page).onclick = () => {
       delete s.avatarPos;
       save("settings");
@@ -6769,6 +6954,7 @@ function out(o) {
     <span class="grow"></span><span class="clock" data-clock></span>
     <button class="btn sm sync-btn" data-sync title="폰·PC 동기화" hidden>☁</button>
     <button class="btn sm" data-quick title="붙여넣어 등록 (Alt+N)">＋ 빠른 등록</button>
+    <button class="btn sm" data-popav title="브라우저를 내려도 바탕화면 맨 위에 비서가 떠 있어요"></button>
     <button class="btn sm" data-av title="화면 비서 켜기/끄기"></button>`;
     $("[data-menu]", hd).onclick = () => document.body.classList.toggle("nav-open");
     const av = $("[data-av]", hd);
@@ -6779,8 +6965,24 @@ function out(o) {
     av.onclick = () => {
       setAvatarOn(!state.settings.avatarOn);
       drawAv();
+      drawPop();
     };
     drawAv();
+    const pb = $("[data-popav]", hd);
+    const drawPop = () => {
+      pb.hidden = !pipSupported();
+      pb.textContent = isPopped() ? "📥 비서 앱 안으로" : "📌 바탕화면에 띄우기";
+      pb.classList.toggle("on", isPopped());
+    };
+    pb.onclick = () => {
+      if (isPopped()) popIn();
+      else popOut();
+    };
+    onPipChange(() => {
+      drawPop();
+      drawAv();
+    });
+    drawPop();
     $("[data-quick]", hd).onclick = quickAdd;
     const sb = $("[data-sync]", hd);
     const drawSync2 = (s) => {
@@ -6892,6 +7094,7 @@ function out(o) {
     setDeskNavigator(go);
     setGmNavigator(go);
     initAvatar();
+    armAutoPop();
     globalDrop();
     onChange((reason) => rerender(reason));
     window.addEventListener("hashchange", () => {

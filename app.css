@@ -530,3 +530,20 @@ body.phone .item-side { width: auto }
 .detail .dt-meta span { color: var(--sub) }
 .detail .dt-body { margin-top: 12px; white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere; line-height: 1.7; max-height: 55vh; overflow: auto; user-select: text; padding: 4px 2px }
 .thumbs.big img { width: 120px; height: 120px }
+
+/* ---- 바탕화면에 띄운 비서 창(항상 위) ---- */
+body.pip-body { margin: 0; min-height: 100vh; overflow: hidden; background: var(--bg); color: var(--fg); font-size: var(--fs, 15px); font-family: inherit }
+#avatar.in-pip { position: fixed !important; right: auto !important; left: 50% !important; bottom: 4px !important; transform: translateX(-50%); width: 170px }
+#avatar.in-pip .av-img { width: min(150px, 62vw); cursor: pointer }
+#avatar.in-pip .av-bubble { position: fixed; top: 6px; left: 6px; right: 6px; bottom: auto; width: auto; margin: 0; font-size: .82em; z-index: 3 }
+#avatar.in-pip .av-bubble::after { display: none }
+#avatar.in-pip.dropping::before { position: fixed; inset: 4px }
+.av-panel.in-pip { position: fixed; inset: 0; width: auto; max-height: none; border-radius: 0; border: 0; box-shadow: none; z-index: 90 }
+.av-head .av-pin { margin-left: auto; white-space: nowrap }
+.pip-body .modal-back { padding: 0 }
+.pip-body .modal, .pip-body .modal.wide { width: 100%; max-height: 100vh; border-radius: 0 }
+.pip-body #toastBox { bottom: 8px; width: calc(100% - 16px) }
+.pop-box { border: 1px dashed var(--border); border-radius: 12px; padding: 10px 12px; margin: 8px 0 }
+.pop-box p { margin: 4px 0 8px }
+[data-popav].on { background: var(--accent); color: #fff; border-color: var(--accent) }
+@media (max-width: 900px) { [data-popav] { display: none } }
