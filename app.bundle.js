@@ -334,7 +334,7 @@
         sub: "Admin Desk",
         tagline: "교육행정 업무 데스크 · 행정직·관리직용",
         version: "1.0",
-        build: "1207.1728",
+        build: "1207.1752",
         // 묶을 때 날짜·시각이 들어갑니다(새 버전이 적용됐는지 확인용)
         credit: "Made by SmartVibe",
         maker: "SmartVibe",
@@ -2696,6 +2696,7 @@
         <button class="tile" data-go="gongmun"><span>📄</span><b>공문 작업실</b><small>AI 작성·수정·점검</small></button>
         <button class="tile" data-go="files"><span>🧰</span><b>파일 도구</b><small>용량 줄이기·PDF·합치기</small></button>
         <button class="tile" data-go="yeobi"><span>🚗</span><b>여비정산</b><small>출장문서 생성기</small></button>
+        <button class="tile" data-go="qr"><span>🔳</span><b>QR 만들기</b><small>설문·안내 링크</small></button>
       </div></div>
     <div class="card today-card"><div class="row between wrap gap"><h3>🔥 오늘 할 일 <span class="pill today-pill">${todayList.length - doneN}건 남음 · ${doneN}/${todayList.length} 완료 · 내일 ${tmrN}건</span></h3>
       <div class="progress"><i style="width:${todayList.length ? Math.round(doneN / todayList.length * 100) : 0}%"></i></div></div><div data-l="today"></div></div>
@@ -5436,6 +5437,173 @@ function out(o) {
     };
   }
 
+  // js/views/qrtool.js
+  init_util();
+  var HIST = "ad_qr_history";
+  var loadHist = () => {
+    try {
+      return JSON.parse(localStorage.getItem(HIST) || "[]");
+    } catch (e) {
+      return [];
+    }
+  };
+  var saveHist = (l) => {
+    try {
+      localStorage.setItem(HIST, JSON.stringify(l.slice(0, 12)));
+    } catch (e) {
+    }
+  };
+  function drawCanvas(text2, { px = 600, caption = "", color = "#000000" } = {}) {
+    const M = qrMatrix(text2);
+    const n = M.length, quiet = 4;
+    const cell2 = Math.max(2, Math.floor(px / (n + quiet * 2)));
+    const size = cell2 * (n + quiet * 2);
+    const capH = caption ? Math.round(size * 0.13) : 0;
+    const cv = document.createElement("canvas");
+    cv.width = size;
+    cv.height = size + capH;
+    const ctx = cv.getContext("2d");
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, cv.width, cv.height);
+    ctx.fillStyle = color;
+    M.forEach((row2, y) => row2.forEach((b, x) => {
+      if (b) ctx.fillRect((x + quiet) * cell2, (y + quiet) * cell2, cell2, cell2);
+    }));
+    if (caption) {
+      let fs = Math.round(capH * 0.55);
+      ctx.font = "700 " + fs + 'px "맑은 고딕","Malgun Gothic",sans-serif';
+      while (ctx.measureText(caption).width > size * 0.92 && fs > 10) {
+        fs -= 1;
+        ctx.font = "700 " + fs + 'px "맑은 고딕","Malgun Gothic",sans-serif';
+      }
+      ctx.fillStyle = "#111";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(caption, size / 2, size + capH * 0.42);
+    }
+    return cv;
+  }
+  function svgText(text2, caption, color) {
+    const M = qrMatrix(text2), q = 4, s = M.length + q * 2, capH = caption ? Math.round(s * 0.13) : 0;
+    let d = "";
+    M.forEach((row2, y) => row2.forEach((b, x) => {
+      if (b) d += "M" + (x + q) + " " + (y + q) + "h1v1h-1z";
+    }));
+    return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + s + " " + (s + capH) + '" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#fff"/><path d="' + d + '" fill="' + color + '"/>' + (caption ? '<text x="' + s / 2 + '" y="' + (s + capH * 0.5) + '" font-family="Malgun Gothic, sans-serif" font-weight="700" font-size="' + capH * 0.5 + '" text-anchor="middle" dominant-baseline="middle">' + esc(caption) + "</text>" : "") + "</svg>";
+  }
+  function renderQR(el) {
+    el.innerHTML = "";
+    const hist = loadHist();
+    const page = h(`<div class="page qrtool"><div class="page-head"><h2>🔳 QR 만들기</h2><p class="muted">설문·신청서 링크, 안내 주소, 짧은 글을 QR로 만들어 공문·안내문·포스터에 붙입니다. 만든 QR은 이 PC 안에서만 만들어지고 어디에도 보내지 않습니다.</p></div>
+    <div class="qr-grid">
+      <div class="card">
+        <label class="lbl">주소 또는 글</label>
+        <textarea class="inp" rows="3" data-t placeholder="예: https://forms.gle/…  (구글 설문, 네이버 폼, 홈페이지 주소 등)"></textarea>
+        <label class="lbl">QR 아래 글 <small class="muted">(비우면 넣지 않음)</small></label>
+        <input class="inp" data-c placeholder="예: 만족도 조사 참여하기">
+        <div class="two"><div><label class="lbl">크기</label><select class="inp" data-s><option value="300">작게 (300px)</option><option value="600" selected>보통 (600px · 한글 문서용)</option><option value="1200">크게 (1200px · 포스터·인쇄용)</option></select></div>
+          <div><label class="lbl">색</label><select class="inp" data-col><option value="#000000">검정</option><option value="#1e3a8a">남색</option><option value="#065f46">초록</option><option value="#7c2d12">갈색</option></select></div></div>
+        <p class="small muted" data-info></p>
+        <div class="row gap wrap"><button class="btn primary" data-copy>📋 이미지 복사 (한글에 Ctrl+V)</button><button class="btn" data-png>⬇ PNG</button><button class="btn" data-svg>⬇ SVG</button><button class="btn" data-print>🖨 인쇄</button></div>
+      </div>
+      <div class="card qr-prev"><div data-prev class="qr-canvas"><p class="muted">왼쪽에 주소를 넣으면 여기에 QR이 나옵니다.</p></div><p class="small muted">휴대폰 카메라로 화면을 비춰 제대로 열리는지 꼭 확인하세요.</p></div>
+    </div>
+    <div class="card"><h3>최근 만든 QR</h3><div class="qr-hist" data-hist>${hist.length ? "" : '<p class="muted small">아직 없습니다.</p>'}</div></div>
+  </div>`);
+    el.appendChild(page);
+    const T2 = $("[data-t]", page), C = $("[data-c]", page), S = $("[data-s]", page), COL = $("[data-col]", page);
+    const prev = $("[data-prev]", page), info = $("[data-info]", page);
+    let cv = null;
+    const draw = () => {
+      const t2 = T2.value.trim();
+      if (!t2) {
+        prev.innerHTML = '<p class="muted">왼쪽에 주소를 넣으면 여기에 QR이 나옵니다.</p>';
+        cv = null;
+        info.textContent = "";
+        return;
+      }
+      try {
+        cv = drawCanvas(t2, { px: +S.value, caption: C.value.trim(), color: COL.value });
+        prev.innerHTML = "";
+        const show = cv.cloneNode();
+        show.getContext("2d").drawImage(cv, 0, 0);
+        prev.appendChild(show);
+        const n = qrMatrix(t2).length;
+        info.textContent = (/^https?:\/\//i.test(t2) ? "🔗 링크" : "📝 글") + " · " + t2.length + "자 · QR " + n + "×" + n + (n > 57 ? " — 내용이 길어 촘촘합니다. 단축 주소를 쓰면 더 잘 읽혀요." : "");
+      } catch (e) {
+        prev.innerHTML = '<p class="muted">' + esc(e.message) + "</p>";
+        cv = null;
+      }
+    };
+    [T2, C].forEach((i) => i.addEventListener("input", draw));
+    [S, COL].forEach((i) => i.addEventListener("change", draw));
+    const remember = () => {
+      const t2 = T2.value.trim();
+      if (!t2) return;
+      const l = loadHist().filter((x) => x.t !== t2);
+      l.unshift({ t: t2, c: C.value.trim() });
+      saveHist(l);
+      drawHist();
+    };
+    const name = () => safeName(C.value.trim() || T2.value.trim().replace(/^https?:\/\//, "").slice(0, 30)) || "QR";
+    const need = () => {
+      if (!cv) {
+        toast("주소나 글을 먼저 넣어 주세요.");
+        return false;
+      }
+      return true;
+    };
+    $("[data-copy]", page).onclick = async () => {
+      if (!need()) return;
+      try {
+        const blob = await new Promise((r) => cv.toBlob(r, "image/png"));
+        await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+        toast("QR 이미지를 복사했습니다. 한글에서 Ctrl+V 하세요.");
+        remember();
+      } catch (e) {
+        toast("이 브라우저에서는 이미지 복사가 안 됩니다. [PNG]로 받아 넣어 주세요.", 5e3);
+      }
+    };
+    $("[data-png]", page).onclick = () => {
+      if (!need()) return;
+      cv.toBlob((b) => download(b, "QR_" + name() + ".png"), "image/png");
+      remember();
+    };
+    $("[data-svg]", page).onclick = () => {
+      if (!need()) return;
+      download(new Blob([svgText(T2.value.trim(), C.value.trim(), COL.value)], { type: "image/svg+xml" }), "QR_" + name() + ".svg");
+      remember();
+    };
+    $("[data-print]", page).onclick = () => {
+      if (!need()) return;
+      const w = window.open("", "_blank");
+      if (!w) return toast("팝업이 막혔습니다. 팝업을 허용해 주세요.");
+      w.document.write('<html><head><title>QR 인쇄</title></head><body style="margin:0;display:flex;align-items:center;justify-content:center;height:100vh"><img src="' + cv.toDataURL("image/png") + '" style="width:12cm"></body></html>');
+      w.document.close();
+      setTimeout(() => w.print(), 400);
+      remember();
+    };
+    const drawHist = () => {
+      const box = $("[data-hist]", page);
+      const l = loadHist();
+      box.innerHTML = l.length ? "" : '<p class="muted small">아직 없습니다.</p>';
+      l.forEach((x) => {
+        const it = h('<button class="qr-h"><span></span><small></small></button>');
+        $("span", it).textContent = x.c || "(아래 글 없음)";
+        $("small", it).textContent = x.t;
+        it.onclick = () => {
+          T2.value = x.t;
+          C.value = x.c || "";
+          draw();
+          window.scrollTo(0, 0);
+        };
+        box.appendChild(it);
+      });
+    };
+    drawHist();
+    void $$;
+  }
+
   // js/app.js
   init_config();
 
@@ -5626,6 +5794,7 @@ function out(o) {
     memo: { label: "메모", icon: "📝", group: "업무", render: renderMemo },
     gongmun: { label: "공문 작업실", icon: "📄", group: "문서", render: renderGongmun, sticky: true },
     files: { label: "파일 도구", icon: "🧰", group: "문서", render: renderFileTools, sticky: true },
+    qr: { label: "QR 만들기", icon: "🔳", group: "문서", render: renderQR, sticky: true },
     yeobi: { label: "여비정산", icon: "🚗", group: "문서", render: renderYeobi, sticky: true },
     snippet: { label: "자주 쓰는 문구", icon: "📌", group: "자료", render: renderSnippets },
     contact: { label: "연락처", icon: "👥", group: "자료", render: renderContacts },
