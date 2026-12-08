@@ -948,9 +948,9 @@ class Avatar:
         tk = self.tk
         th = self.theme()
         tmb = self.st.get("compressMB") or 10
-        icons = {"compress": "🗜", "pdf": "📕", "merge_hwp": "🧩", "merge_pdf": "📚"}
-        names = {"compress": "용량 줄이기", "pdf": "PDF로", "merge_hwp": "한글 합치기", "merge_pdf": "PDF 합치기"}
-        items = [(icons.get(k, "•"), names.get(k, lab), ("%sMB 이하" % tmb) if k == "compress" else "", (lambda k=k: self.start_job(k, paths))) for k, lab in acts]
+        icons = {"compress": "🗜", "pdf": "📕", "merge_hwp": "🧩", "merge_pdf": "📚", "pdf_shrink": "📉", "pdf_split": "✂️"}
+        names = {"compress": "용량 줄이기", "pdf": "PDF로", "merge_hwp": "한글 합치기", "merge_pdf": "PDF 합치기", "pdf_shrink": "PDF 줄이기", "pdf_split": "PDF 나누기"}
+        items = [(icons.get(k, "•"), names.get(k, lab), ("%sMB 이하" % tmb) if k in ("compress", "pdf_shrink") else ("한 쪽씩" if k == "pdf_split" else ""), (lambda k=k: self.start_job(k, paths))) for k, lab in acts]
         items.append(("🖥", "AD 열기", "", lambda: self.send_to_web(paths)))
         n = len(items)
         # 무지개 모양: 비서 얼굴을 가운데 두고 단추를 펼침. 화면 가장자리면 반대쪽으로 부채처럼.
@@ -1117,7 +1117,8 @@ class Avatar:
         self.set_expr("ok", 3)
 
     def start_job(self, key, paths):
-        names = {"compress": "용량 줄이는 중", "pdf": "PDF 만드는 중", "merge_hwp": "한글 합치는 중", "merge_pdf": "PDF 합치는 중"}
+        names = {"compress": "용량 줄이는 중", "pdf": "PDF 만드는 중", "merge_hwp": "한글 합치는 중", "merge_pdf": "PDF 합치는 중",
+                 "pdf_shrink": "PDF 줄이는 중", "pdf_split": "PDF 나누는 중"}
         self.busy = names.get(key, "처리 중")
         self._prog_at = 0
         self.say("⏳ " + self.busy + "…", 900, "note")

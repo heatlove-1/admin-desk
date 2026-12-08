@@ -98,6 +98,10 @@ def actions_for(paths):
         acts.append(("merge_hwp", "🧩 한글 하나로 합치기"))
     if len(es) >= 2 and known and PdfWriter is not None:
         acts.append(("merge_pdf", "📚 PDF 하나로 합치기"))
+    if pdf and PdfWriter is not None:
+        acts.append(("pdf_shrink", "📉 PDF 용량 줄이기"))
+        if len(es) == 1 and pdf_pages(paths[0]) >= 2:
+            acts.append(("pdf_split", "✂️ PDF 쪽 나누기"))
     return acts
 
 
@@ -224,6 +228,106 @@ def compress_image(src, target):
     return tmp
 
 
+# ---------------------------------------------------------------- PDF 줄이기 · 나누기
+def pdf_pages(src):
+    try:
+        return len(PdfReader(src).pages)
+    except Exception:
+        return 0
+
+
+def pdf_shrink_once(src, dst, max_side, quality, min_kb):
+    """PDF 안 사진을 줄이고 내용 흐름을 압축합니다. 글자는 그대로라 검색·복사가 됩니다."""
+    w = PdfWriter(clone_from=src)
+    changed = 0
+    for page in w.pages:
+        try:
+            imgs = list(page.images)
+        except Exception:
+            imgs = []
+        for im in imgs:
+            try:
+                if len(im.data) < min_kb * 1024:
+                    continue
+                pil = im.image
+                if pil.mode in ("RGBA", "LA", "P") or "transparency" in pil.info:
+                    continue                     # 투명한 그림은 깨질 수 있어 그대로 둠
+                ww, hh = pil.size
+                if max(ww, hh) > max_side:
+                    r = max_side / float(max(ww, hh))
+                    pil = pil.resize((max(1, int(ww * r)), max(1, int(hh * r))), Image.LANCZOS)
+                if pil.mode not in ("RGB", "L"):
+                    pil = pil.convert("RGB")
+                im.replace(pil, quality=quality)
+                changed += 1
+            except Exception:
+                pass
+        try:
+            page.compress_content_streams()
+        except Exception:
+            pass
+    try:
+        w.compress_identical_objects(remove_identicals=True, remove_orphans=True)
+    except Exception:
+        pass
+    with open(dst, "wb") as f:
+        w.write(f)
+    return os.path.getsize(dst), changed
+
+
+def pdf_shrink(src, target, progress=None):
+    tmpd = tempfile.mkdtemp(prefix="ad_pdf_")
+    best, best_size = None, None
+    for k, (side, q, mk) in enumerate(STEPS, 1):
+        if progress:
+            progress("%d단계 (사진 긴 변 %dpx)" % (k, side))
+        out = os.path.join(tmpd, "s%d.pdf" % k)
+        size, changed = pdf_shrink_once(src, out, side, q, mk)
+        if best_size is None or size < best_size:
+            best, best_size = out, size
+        if size <= target or not changed:
+            break
+    return best, best_size <= target
+
+
+def pdf_split(src, ranges=None, progress=None):
+    """쪽 나누기. ranges 가 없으면 한 쪽씩, '1-3,4,5-8' 처럼 주면 묶음별로. → 결과 폴더"""
+    r = PdfReader(src)
+    n = len(r.pages)
+    groups = []
+    if ranges:
+        for part in re.split(r"[,\s]+", ranges.strip()):
+            if not part:
+                continue
+            m = re.match(r"^(\d+)(?:-(\d+))?$", part)
+            if not m:
+                raise ToolError("쪽 범위를 알 수 없어요: " + part)
+            a, b = int(m.group(1)), int(m.group(2) or m.group(1))
+            a, b = max(1, a), min(n, b)
+            if a <= b:
+                groups.append((a, b))
+    else:
+        groups = [(i, i) for i in range(1, n + 1)]
+    base = os.path.splitext(os.path.basename(src))[0]
+    folder = out_path(src, "_나눔", ".pdf")[:-4]
+    i = 2
+    while os.path.exists(folder):
+        folder = out_path(src, "_나눔 (%d)" % i, ".pdf")[:-4]
+        i += 1
+    os.makedirs(folder)
+    wid = len(str(n))
+    for gi, (a, b) in enumerate(groups, 1):
+        if progress and (gi == 1 or gi % 5 == 0):
+            progress("%d/%d 묶음" % (gi, len(groups)))
+        w = PdfWriter()
+        for i in range(a - 1, b):
+            w.add_page(r.pages[i])
+        name = "%s_%s쪽.pdf" % (base, str(a).zfill(wid) if a == b else "%s-%s" % (str(a).zfill(wid), str(b).zfill(wid)))
+        with open(os.path.join(folder, name), "wb") as f:
+            w.write(f)
+    return folder, len(groups)
+
+
 # ---------------------------------------------------------------- PDF
 def image_pdf(paths, dst):
     pages = []
@@ -338,4 +442,22 @@ def run(action, paths, hangul, target_mb=10, progress=None):
             w.write(f)
         dst = place(tmp, out_path(paths[0], "_외%d건_합본" % (len(paths) - 1), ".pdf"))
         return [(dst, "%d개 → 1개 (%s)" % (len(paths), human(os.path.getsize(dst))))]
+    if action == "pdf_shrink":
+        if PdfWriter is None:
+            raise ToolError("PDF 도구가 없어요.")
+        for i, p in enumerate([p for p in paths if ext(p) in PDF], 1):
+            before = os.path.getsize(p)
+            tmp, ok = pdf_shrink(p, target, lambda m: say(m))
+            after = os.path.getsize(tmp)
+            if after >= before * 0.97:
+                out.append((p, "더 줄일 사진이 없어요 (%s)" % human(before)))
+                continue
+            dst = place(tmp, out_path(p, "_압축", ".pdf"))
+            out.append((dst, "%s → %s%s" % (human(before), human(after), "" if ok else " (목표 %sMB엔 못 미쳐요)" % target_mb)))
+        return out
+
+    if action == "pdf_split":
+        p = next(p for p in paths if ext(p) in PDF)
+        folder, k = pdf_split(p, None, lambda m: say(m))
+        return [(folder, "%d개 파일로 나눴어요" % k)]
     raise ToolError("모르는 작업이에요: " + action)

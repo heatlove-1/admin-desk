@@ -29,7 +29,7 @@ import urllib.parse
 import uuid
 from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 
-VERSION = "2.0"
+VERSION = "2.1"
 PORT = 8765
 ALLOWED_ORIGINS = [
     "https://heatlove-1.github.io",
