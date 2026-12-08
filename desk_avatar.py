@@ -382,7 +382,9 @@ class Avatar:
         self.lbl.bind("<ButtonPress-1>", self.on_press)
         self.lbl.bind("<B1-Motion>", self.on_move)
         self.lbl.bind("<ButtonRelease-1>", self.on_release)
-        self.lbl.bind("<Enter>", lambda e: (self.hold <= time.time()) and self.set_expr("happy", 1.2))
+        self.lbl.bind("<Enter>", self.on_hover)
+        self.lbl.bind("<Leave>", lambda e: self._hover_job and self.root.after_cancel(self._hover_job))
+        self._hover_job = None
         self.lbl.bind("<Button-3>", self.on_menu)
         self.hook_drop()
         self.apply_visible()
@@ -450,6 +452,34 @@ class Avatar:
             l, t, rr, b = work_area(0, 0, self.screen_fallback())   # 주 모니터 오른쪽 아래
             x, y = rr - w - self.px(16), b - h - self.px(4)
         self.root.geometry("+%d+%d" % (x, y))
+
+    def on_hover(self, e):
+        if self.hold <= time.time():
+            self.set_expr("happy", 1.2)
+        if self._hover_job:
+            self.root.after_cancel(self._hover_job)
+        self._hover_job = self.root.after(700, self.hover_brief)
+
+    def hover_brief(self):
+        """마우스를 잠깐 올려 두면 오늘 남은 일정과 마감을 머리 위에 보여 줌."""
+        self._hover_job = None
+        if self.panel or self.bubble or self.drag:
+            return
+        b = briefing(self.st)
+        now = datetime.datetime.now().strftime("%H:%M")
+        lines = []
+        for x in b["today_sc"]:
+            if (x.get("time") or "99:99") >= now or not x.get("time"):
+                lines.append("📅 %s  %s" % (x.get("time") or "종일", x.get("title", "")[:26]))
+        for x in b["today_dl"]:
+            lines.append("⏰ 오늘 마감  %s" % x.get("title", "")[:24])
+        for x in b["soon"][:2]:
+            lines.append("⌛ %s  %s" % (when_label(x), x.get("title", "")[:24]))
+        if b["overdue"]:
+            lines.append("⚠ 기한 지난 일 %d건" % len(b["overdue"]))
+        if not lines:
+            lines = ["오늘 남은 일정이 없어요 👍"]
+        self.say("\n".join(lines[:6]) + "\n(누르면 자세히)", 6, "point")
 
     def on_press(self, e):
         self.drag = (e.x_root, e.y_root, self.root.winfo_x(), self.root.winfo_y(), False)
@@ -639,7 +669,7 @@ class Avatar:
         th = self.theme()
 
         def build(f):
-            lb = tk.Label(f, text=text, bg=th["card"], fg=th["fg"], font=(FONT, 10), justify="left", wraplength=self.px(250))
+            lb = tk.Label(f, text=text, bg=th["card"], fg=th["fg"], font=(FONT, 12), justify="left", wraplength=self.px(290))
             lb.pack()
             lb.bind("<Button-1>", lambda e: self.hide_bubble())
         bw, w, h = self.rounded(build, th["card"], th["border"], radius=14, tail="down")
@@ -652,7 +682,7 @@ class Avatar:
     # ---------- 오른쪽 클릭 메뉴
     def on_menu(self, e):
         tk = self.tk
-        m = tk.Menu(self.root, tearoff=0, font=(FONT, 10))
+        m = tk.Menu(self.root, tearoff=0, font=(FONT, 11))
         m.add_command(label="📋 오늘 할 일 보기", command=self.open_panel)
         m.add_command(label="🖥 AD 열기", command=lambda: self.go("home"))
         m.add_command(label="📥 복사한 글 붙여 넣어 등록", command=self.paste_clip)
@@ -833,7 +863,7 @@ class Avatar:
         b = briefing(self.st)
         card, fg, sub, bd = th["card"], th["fg"], th["sub"], th["border"]
         soft = mix(card, fg, 0.05)
-        W = self.px(380)
+        W = self.px(430)
         G = {"overdue": ("⚠", "기한 지남", th["danger"]), "today_sc": ("📅", "오늘 일정", "#2563eb"),
              "today_dl": ("⏰", "오늘 마감", "#e5484d"), "soon": ("⌛", "3일 안 마감", "#e8590c"), "tasks": ("☑", "할 일", th["ok"])}
 
@@ -847,9 +877,9 @@ class Avatar:
                 tk.Label(hd, image=im, bg=card).pack(side="left", padx=(0, self.px(10)))
             nm = tk.Frame(hd, bg=card)
             nm.pack(side="left")
-            tk.Label(nm, text=self.st.get("name") or ("비비" if self.char == "f" else "바이브"), bg=card, fg=fg, font=(FONT, 12, "bold")).pack(anchor="w")
-            tk.Label(nm, text=(self.st.get("call") or "선생님") + "의 오늘", bg=card, fg=sub, font=(FONT, 9)).pack(anchor="w")
-            x = tk.Label(hd, text="✕", bg=card, fg=sub, font=(FONT, 12), cursor="hand2", padx=self.px(6))
+            tk.Label(nm, text=self.st.get("name") or ("비비" if self.char == "f" else "바이브"), bg=card, fg=fg, font=(FONT, 14, "bold")).pack(anchor="w")
+            tk.Label(nm, text=(self.st.get("call") or "선생님") + "의 오늘", bg=card, fg=sub, font=(FONT, 11)).pack(anchor="w")
+            x = tk.Label(hd, text="✕", bg=card, fg=sub, font=(FONT, 14), cursor="hand2", padx=self.px(6))
             x.pack(side="right", anchor="n")
             x.bind("<Button-1>", lambda e: self.close_panel())
             tk.Frame(f, bg=bd, height=1, width=W).pack(fill="x", pady=(0, self.px(8)))
@@ -863,7 +893,7 @@ class Avatar:
                 hot = warn and n
                 bgc = mix(card, th["danger"], 0.12) if hot else (mix(card, th["accent"], 0.08) if n else soft)
                 col = th["danger"] if hot else (fg if n else sub)
-                tk.Label(sm, text="%s %s %d" % (icon, label, n), bg=bgc, fg=col, font=(FONT, 9, "bold" if n else "normal"),
+                tk.Label(sm, text="%s %s %d" % (icon, label, n), bg=bgc, fg=col, font=(FONT, 11, "bold" if n else "normal"),
                          padx=self.px(7), pady=self.px(3)).pack(side="left", padx=(0, self.px(4)))
 
             # 목록(그룹별 상자)
@@ -880,25 +910,25 @@ class Avatar:
                 inner.pack(fill="x", padx=1, pady=1)
                 gh = tk.Frame(inner, bg=mix(card, color, 0.10))
                 gh.pack(fill="x")
-                tk.Label(gh, text="%s %s" % (icon, title), bg=gh["bg"], fg=color, font=(FONT, 9, "bold"),
+                tk.Label(gh, text="%s %s" % (icon, title), bg=gh["bg"], fg=color, font=(FONT, 11, "bold"),
                          padx=self.px(9), pady=self.px(4)).pack(side="left")
-                tk.Label(gh, text=" %d " % len(arr), bg=color, fg="#ffffff", font=(FONT, 8, "bold")).pack(side="right", padx=self.px(8))
+                tk.Label(gh, text=" %d " % len(arr), bg=color, fg="#ffffff", font=(FONT, 10, "bold")).pack(side="right", padx=self.px(8))
                 for it in arr[:5]:
                     self._row(inner, it, color, th, W)
                 if len(arr) > 5:
-                    more = tk.Label(inner, text="외 %d건 · AD에서 보기 ›" % (len(arr) - 5), bg=card, fg=th["accent"], font=(FONT, 8), cursor="hand2")
+                    more = tk.Label(inner, text="외 %d건 · AD에서 보기 ›" % (len(arr) - 5), bg=card, fg=th["accent"], font=(FONT, 10), cursor="hand2")
                     more.pack(anchor="e", padx=self.px(8), pady=(0, self.px(4)))
                     more.bind("<Button-1>", lambda e: (self.close_panel(), self.go("home")))
             if not any_item:
                 msg = "오늘은 챙길 일이 없어요 👍"
                 if not self.st.get("items") and not self.st.get("savedAt"):
                     msg = "아직 AD와 연결되지 않았어요.\n[AD 열기]를 한 번 눌러 주세요."
-                tk.Label(f, text=msg, bg=card, fg=sub, font=(FONT, 10), pady=self.px(12)).pack()
+                tk.Label(f, text=msg, bg=card, fg=sub, font=(FONT, 12), pady=self.px(12)).pack()
 
             # 붙여 넣어 등록
             ta_box = tk.Frame(f, bg=bd)
             ta_box.pack(fill="x", pady=(self.px(10), 0))
-            ta = tk.Text(ta_box, height=3, font=(FONT, 9), bg=soft, fg=fg, relief="flat", wrap="char",
+            ta = tk.Text(ta_box, height=3, font=(FONT, 11), bg=soft, fg=fg, relief="flat", wrap="char",
                          padx=self.px(8), pady=self.px(6), insertbackground=fg, bd=0, highlightthickness=0)
             ta.pack(fill="x", padx=1, pady=1)
             hint = "여기에 공문·메시지를 붙여 넣으면 마감·일정·업무로 정리해요"
@@ -928,7 +958,7 @@ class Avatar:
             tk.Frame(f, bg=bd, height=1).pack(fill="x", pady=(self.px(10), self.px(6)))
             ft = tk.Frame(f, bg=card)
             ft.pack(fill="x")
-            tk.Label(ft, text="파일은 저한테 끌어 놓으세요", bg=card, fg=sub, font=(FONT, 8)).pack(side="left")
+            tk.Label(ft, text="파일은 저한테 끌어 놓으세요", bg=card, fg=sub, font=(FONT, 10)).pack(side="left")
             self._btn(ft, "🙈 숨기기", self.hide_me, th, ghost=True).pack(side="right")
             self._btn(ft, "👦/👧", self.switch_char, th, ghost=True).pack(side="right", padx=(0, self.px(4)))
 
@@ -961,7 +991,7 @@ class Avatar:
             bg, fg, hov = card, th["sub"], mix(card, th["fg"], 0.06)
         else:
             bg, fg, hov = mix(card, th["fg"], 0.06), th["fg"], mix(card, th["fg"], 0.12)
-        b = self.tk.Label(parent, text=text, bg=bg, fg=fg, font=(FONT, 9, "bold" if (primary or color) else "normal"),
+        b = self.tk.Label(parent, text=text, bg=bg, fg=fg, font=(FONT, 11, "bold" if (primary or color) else "normal"),
                           padx=self.px(9), pady=self.px(4), cursor="hand2")
         b.bind("<Button-1>", lambda e: cmd())
         b.bind("<Enter>", lambda e: b.configure(bg=hov))
@@ -974,21 +1004,21 @@ class Avatar:
         hov = mix(card, color, 0.06)
         r = tk.Frame(parent, bg=card)
         r.pack(fill="x", padx=self.px(6), pady=self.px(2))
-        badge = tk.Label(r, text=when_label(it), bg=mix(card, color, 0.14), fg=color, font=(FONT, 8, "bold"),
+        badge = tk.Label(r, text=when_label(it), bg=mix(card, color, 0.14), fg=color, font=(FONT, 10, "bold"),
                          width=6, pady=self.px(3))
         badge.pack(side="left", anchor="n", pady=self.px(2))
         tx = tk.Frame(r, bg=card)
         tx.pack(side="left", fill="x", expand=True, padx=self.px(8))
-        t = tk.Label(tx, text=it.get("title") or "", bg=card, fg=fg, font=(FONT, 9, "bold"), anchor="w", justify="left",
+        t = tk.Label(tx, text=it.get("title") or "", bg=card, fg=fg, font=(FONT, 11, "bold"), anchor="w", justify="left",
                      wraplength=W - self.px(130), cursor="hand2")
         t.pack(fill="x")
         meta = " · ".join([v for v in [it.get("time") if it.get("kind") != "schedule" else "", it.get("place") or ""] if v])
         widgets = [r, tx, t]
         if meta:
-            m = tk.Label(tx, text=meta, bg=card, fg=sub, font=(FONT, 8), anchor="w")
+            m = tk.Label(tx, text=meta, bg=card, fg=sub, font=(FONT, 10), anchor="w")
             m.pack(fill="x")
             widgets.append(m)
-        ck = tk.Label(r, text="✓", bg=card, fg=sub, font=(FONT, 10, "bold"), cursor="hand2",
+        ck = tk.Label(r, text="✓", bg=card, fg=sub, font=(FONT, 12, "bold"), cursor="hand2",
                       highlightbackground=th["border"], highlightthickness=1, padx=self.px(6))
         ck.pack(side="right", anchor="n", pady=self.px(2))
         ck.bind("<Button-1>", lambda e: self.done_item(it))
