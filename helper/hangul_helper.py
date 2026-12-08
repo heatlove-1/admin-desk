@@ -24,11 +24,12 @@ import tempfile
 import threading
 import time
 import traceback
+import queue
 import urllib.parse
 import uuid
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-VERSION = "1.2"
+VERSION = "1.4"
 PORT = 8765
 ALLOWED_ORIGINS = [
     "https://heatlove-1.github.io",
@@ -72,9 +73,36 @@ def msgbox(text, title="AD 한글 도우미", yesno=False):
         return False
 
 
+INSTALLED = None      # 자동 실행에 쓸 exe 위치(다운로드 폴더 대신 고정된 곳)
+
+
+def install_copy():
+    """받은 exe를 고정된 곳(%LOCALAPPDATA%\\AD_Helper)에 복사해 둡니다.
+    다운로드 폴더의 파일을 지우거나 옮겨도 컴퓨터를 켤 때 비서가 뜹니다."""
+    src = sys.executable
+    if not FROZEN or os.name != "nt":
+        return src
+    dst_dir = os.path.join(os.environ.get("LOCALAPPDATA") or tempfile.gettempdir(), "AD_Helper")
+    dst = os.path.join(dst_dir, "AD-Hangul-Helper.exe")
+    if os.path.normcase(os.path.abspath(src)) == os.path.normcase(dst):
+        return dst
+    try:
+        os.makedirs(dst_dir, exist_ok=True)
+        for _ in range(8):
+            try:
+                shutil.copy2(src, dst)
+                log("자동 실행용으로 복사했습니다: " + dst)
+                return dst
+            except PermissionError:
+                time.sleep(0.5)       # 예전 도우미가 아직 닫히는 중
+    except Exception as e:
+        log("복사 실패(받은 위치 그대로 씀): %s" % e)
+    return src
+
+
 def run_command():
     if FROZEN:
-        return '"%s" --quiet' % sys.executable
+        return '"%s" --quiet' % (INSTALLED or sys.executable)
     return '"%s" "%s" --quiet' % (sys.executable.replace("python.exe", "pythonw.exe"), os.path.abspath(__file__))
 
 
@@ -211,6 +239,33 @@ def hwp_insert_file(hwp, path):
     if not hwp.HAction.Execute("InsertFile", pset.HSet):
         # 예전 버전용
         hwp.InsertFile(path, 1, 1, 1, 1)
+
+
+# 한글 COM은 만든 스레드에서만 써야 해서, 한글 일은 모두 한 줄로 세워 한 스레드에서 처리합니다.
+_jobs = queue.Queue()
+
+
+def _hwp_worker():
+    while True:
+        fn, args, box, ev = _jobs.get()
+        try:
+            box["r"] = fn(*args)
+        except Exception as e:
+            box["e"] = e
+        ev.set()
+
+
+threading.Thread(target=_hwp_worker, daemon=True).start()
+
+
+def hwp_call(fn, *args, timeout=None):
+    box, ev = {}, threading.Event()
+    _jobs.put((fn, args, box, ev))
+    if not ev.wait(timeout):
+        raise RuntimeError("한글이 응답하지 않습니다.")
+    if "e" in box:
+        raise box["e"]
+    return box.get("r")
 
 
 def do_convert(src, to):
@@ -426,7 +481,7 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 src = UPLOADS[data["id"]][0]
                 log("변환 %s → %s" % (UPLOADS_NAME(src), to))
-                self._file(do_convert(src, to))
+                self._file(hwp_call(do_convert, src, to))
                 return
             if self.path.startswith("/merge"):
                 to = data.get("to", "hwp")
@@ -438,18 +493,21 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(400, {"error": "두 개 이상 필요합니다"})
                     return
                 log("합치기 %d개 → %s" % (len(paths), to))
-                self._file(do_merge(paths, to))
+                self._file(hwp_call(do_merge, paths, to))
                 return
             if self.path.startswith("/text"):
                 src = UPLOADS[data["id"]][0]
-                self._json(200, {"text": do_text(src)})
+                self._json(200, {"text": hwp_call(do_text, src)})
                 return
             self._json(404, {"error": "없는 주소"})
         except KeyError:
             self._json(400, {"error": "올린 파일을 찾지 못했습니다(시간이 지나 지워졌을 수 있습니다). 다시 시도하세요."})
         except Exception as e:
             log("오류: %s\n%s" % (e, traceback.format_exc()))
-            hwp_quit()
+            try:
+                hwp_call(hwp_quit, timeout=5)
+            except Exception:
+                pass
             self._json(500, {"error": str(e)})
 
 
@@ -464,6 +522,84 @@ class LocalServer(HTTPServer):
         HTTPServer.server_bind(self)
 
 
+# ---------------------------------------------------------------- 스스로 업데이트
+REPO = "heatlove-1/admin-desk"
+UPDATE_FILE = os.path.join(os.environ.get("APPDATA", tempfile.gettempdir()), "AD_helper", "update.json")
+
+
+def _read_update():
+    try:
+        with open(UPDATE_FILE, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def _write_update(d):
+    try:
+        os.makedirs(os.path.dirname(UPDATE_FILE), exist_ok=True)
+        with open(UPDATE_FILE, "w", encoding="utf-8") as f:
+            json.dump(d, f)
+    except Exception:
+        pass
+
+
+def check_update():
+    """GitHub에 새 도우미가 올라왔으면 받아서 바꿔 끼우고 다시 켭니다(사용자가 다시 받을 필요 없음)."""
+    if not FROZEN or os.name != "nt" or "--no-update" in sys.argv:
+        return False
+    import urllib.request
+    req = urllib.request.Request("https://api.github.com/repos/%s/releases/latest" % REPO,
+                                 headers={"User-Agent": "AD-Helper", "Accept": "application/vnd.github+json"})
+    with urllib.request.urlopen(req, timeout=15) as r:
+        rel = json.loads(r.read().decode("utf-8"))
+    tag = rel.get("tag_name") or ""
+    asset = next((a for a in rel.get("assets", []) if a.get("name", "").endswith(".exe")), None)
+    if not tag or not asset:
+        return False
+    url = asset.get("browser_download_url")
+    target = INSTALLED or sys.executable
+    # 파일 크기가 같으면 같은 판(새로 만든 exe는 크기가 달라짐)
+    if asset.get("size") and os.path.exists(target) and os.path.getsize(target) == asset.get("size"):
+        _write_update({"tag": tag, "at": time.time()})
+        return False
+    new = target + ".new"
+    log("새 도우미(%s)를 받는 중…" % tag)
+    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "AD-Helper"}), timeout=120) as r, open(new, "wb") as f:
+        shutil.copyfileobj(r, f)
+    if os.path.getsize(new) < 1024 * 1024:
+        os.remove(new)
+        return False
+    old = target + ".old"
+    try:
+        if os.path.exists(old):
+            os.remove(old)
+    except Exception:
+        pass
+    if os.path.normcase(os.path.abspath(sys.executable)) == os.path.normcase(os.path.abspath(target)):
+        os.replace(target, old)       # 실행 중인 exe도 이름은 바꿀 수 있음
+    os.replace(new, target)
+    _write_update({"tag": tag, "at": time.time()})
+    log("새 도우미로 바꿨습니다. 다시 켭니다.")
+    if BRIDGE:
+        BRIDGE.say("새 버전으로 바꿨어요.\n잠깐 다시 켜질게요 🔄", 4, "ok")
+        time.sleep(3)
+    import subprocess
+    subprocess.Popen([target, "--quiet", "--updated"], close_fds=True)
+    time.sleep(1)
+    os._exit(0)
+
+
+def update_loop():
+    time.sleep(40)
+    while True:
+        try:
+            check_update()
+        except Exception as e:
+            log("업데이트 확인 실패: %s" % e)
+        time.sleep(6 * 3600)
+
+
 def _local_get(path):
     try:
         import urllib.request
@@ -475,7 +611,7 @@ def _local_get(path):
 
 
 def main():
-    global PORT, BRIDGE
+    global PORT, BRIDGE, INSTALLED
     for a in sys.argv[1:]:
         if a.isdigit():
             PORT = int(a)
@@ -486,7 +622,7 @@ def main():
     # 이미 켜져 있는 도우미가 있는지 먼저 물어봅니다.
     old = _local_get("/ping")
     if old:
-        if old.get("version") == VERSION and (old.get("avatar") or {}).get("running"):
+        if old.get("version") == VERSION and (old.get("avatar") or {}).get("running") and "--updated" not in sys.argv:
             _local_get("/avatar/show?on=1")      # 같은 버전: 숨긴 비서만 다시 부르고 끝
             log("이미 켜져 있어 비서만 다시 불렀습니다.")
             return
@@ -511,7 +647,13 @@ def main():
     # 처음 실행(exe)이면 묻지 않고 '컴퓨터 켤 때 자동 실행'을 켭니다(비서 오른쪽 클릭 메뉴에서 끌 수 있음).
     first = False
     if FROZEN and os.name == "nt":
-        flag = os.path.join(os.environ.get("APPDATA", tempfile.gettempdir()), "AD_hangul_helper_asked")
+        INSTALLED = install_copy()
+        try:
+            if os.path.exists(INSTALLED + ".old"):
+                os.remove(INSTALLED + ".old")
+        except Exception:
+            pass
+        flag = os.path.join(os.environ.get("APPDATA", tempfile.gettempdir()), "AD_helper_v12_started")
         if not os.path.exists(flag):
             first = True
             try:
@@ -524,11 +666,12 @@ def main():
                 log("자동 실행 설정 실패: %s" % e)
         elif autostart_get():
             try:
-                autostart_set(True)     # exe를 옮겼으면 새 위치로 고쳐 둠
+                autostart_set(True)     # 늘 고정된 곳의 exe를 가리키게
             except Exception:
                 pass
     th = threading.Thread(target=srv.serve_forever, daemon=True)
     th.start()
+    threading.Thread(target=update_loop, daemon=True).start()
     try:
         want = "--no-avatar" not in sys.argv and (os.name == "nt" or "--avatar" in sys.argv)
         if want:
@@ -536,6 +679,8 @@ def main():
                 import desk_avatar
                 BRIDGE = desk_avatar.Bridge()
                 BRIDGE.first_run = first
+                BRIDGE.hangul = {"convert": lambda src, to: hwp_call(do_convert, src, to),
+                                 "merge": lambda paths, to: hwp_call(do_merge, paths, to)} if os.name == "nt" else None
                 if os.name == "nt":
                     BRIDGE.autostart = (autostart_get, autostart_set)
                 log("바탕화면 비서를 띄웁니다.")
@@ -550,7 +695,10 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
-        hwp_quit()
+        try:
+            hwp_call(hwp_quit, timeout=5)
+        except Exception:
+            pass
         shutil.rmtree(WORK, ignore_errors=True)
 
 
