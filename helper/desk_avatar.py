@@ -299,6 +299,64 @@ def bring_ad(url, prefer="chrome"):
 
 
 
+# ------------------------------------------------------------------ 파일 끌어 놓기(윈도우)
+def hook_dropfiles(hwnd, callback):
+    """창(hwnd)이 탐색기에서 끌어 온 파일을 받게 합니다. 64비트에 맞춘 형식으로 직접 연결합니다.
+    돌려주는 값은 꼭 보관해야 합니다(버려지면 처리기가 사라져 프로그램이 꺼짐)."""
+    import ctypes
+    from ctypes import wintypes
+    user32, shell32 = ctypes.windll.user32, ctypes.windll.shell32
+    LRESULT = ctypes.c_ssize_t
+    WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+    user32.SetWindowLongPtrW.restype = ctypes.c_void_p
+    user32.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_void_p]
+    user32.CallWindowProcW.restype = LRESULT
+    user32.CallWindowProcW.argtypes = [ctypes.c_void_p, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    shell32.DragQueryFileW.restype = wintypes.UINT
+    shell32.DragQueryFileW.argtypes = [ctypes.c_void_p, wintypes.UINT, ctypes.c_wchar_p, wintypes.UINT]
+    shell32.DragFinish.argtypes = [ctypes.c_void_p]
+    shell32.DragAcceptFiles.argtypes = [wintypes.HWND, wintypes.BOOL]
+    WM_DROPFILES = 0x0233
+    old = [None]
+
+    def proc(h, msg, wp, lp):
+        if msg == WM_DROPFILES:
+            files = []
+            try:
+                n = shell32.DragQueryFileW(wp, 0xFFFFFFFF, None, 0)
+                for i in range(n):
+                    ln = shell32.DragQueryFileW(wp, i, None, 0)
+                    buf = ctypes.create_unicode_buffer(ln + 1)
+                    shell32.DragQueryFileW(wp, i, buf, ln + 1)
+                    files.append(buf.value)
+            except Exception:
+                pass
+            try:
+                shell32.DragFinish(wp)
+            except Exception:
+                pass
+            try:
+                callback(files)
+            except Exception:
+                pass
+            return 0
+        return user32.CallWindowProcW(old[0], h, msg, wp, lp)
+    cb = WNDPROC(proc)
+    # 관리자 권한 등으로 끌어 놓기가 막히지 않게(같은 권한이면 영향 없음)
+    try:
+        f = user32.ChangeWindowMessageFilterEx
+        f.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.DWORD, ctypes.c_void_p]
+        for m in (WM_DROPFILES, 0x004A, 0x0049):
+            f(hwnd, m, 1, None)
+    except Exception:
+        pass
+    shell32.DragAcceptFiles(hwnd, True)
+    old[0] = user32.SetWindowLongPtrW(hwnd, -4, ctypes.cast(cb, ctypes.c_void_p))
+    if not old[0]:
+        raise OSError("SetWindowLongPtrW 실패")
+    return cb
+
+
 # ------------------------------------------------------------------ 화면 도우미
 def mix(c1, c2, t):
     """두 색을 섞음(t=0 → c1, t=1 → c2)."""
@@ -593,6 +651,8 @@ class Avatar:
                         self.say((self.st.get("call") or "선생님") + ", 여기 있어요!", 4)
                 elif kind == "say":
                     self.say(job[1], job[2] or 6, job[3])
+                elif kind == "drop":
+                    self.on_drop(job[1])
                 elif kind == "progress":
                     if self.busy and time.time() - self._prog_at > 0.8:
                         self._prog_at = time.time()
@@ -826,14 +886,12 @@ class Avatar:
 
     # ---------- 파일 끌어 놓기
     def hook_drop(self):
-        try:
-            import windnd
-        except Exception as e:
-            _log("windnd 없음: %s" % e)
-            self.root.after(3000, lambda: self.say("⚠ 파일 끌어 놓기를 켜지 못했어요.\n(windnd 없음) 도우미를 새로 받아 주세요.", 10, "sorry"))
+        """파일 끌어 놓기 받기. 윈도우 창 처리기 안에서는 화면(tk)을 건드리지 않고
+        파일 목록만 줄에 넣어 두고, 화면 쪽(pump)이 꺼내 처리합니다(처리기 안에서 tk를 부르면 프로그램이 꺼질 수 있음)."""
+        if os.name != "nt":
             return
         try:
-            windnd.hook_dropfiles(self.lbl, func=self.on_drop, force_unicode=True)
+            self._drop_cb = hook_dropfiles(self.lbl.winfo_id(), lambda files: self.b.ui.put(("drop", list(files))))
             _log("끌어 놓기 연결됨")
         except Exception as e:
             _log("끌어 놓기 연결 실패: %s" % e)
@@ -851,9 +909,9 @@ class Avatar:
             if os.path.isfile(f):
                 paths.append(f)
         if not paths:
-            self.root.after(0, lambda: self.say("폴더는 안 되고, 파일만 놓아 주세요.", 4, "sorry"))
+            self.say("폴더는 안 되고, 파일만 놓아 주세요.", 4, "sorry")
             return
-        self.root.after(0, lambda: self.drop_menu(paths))
+        self.drop_menu(paths)
 
     def send_to_web(self, paths):
         """AD 화면이 필요한 일(공문 작업실·메모·이름 정리 등)은 AD로 넘깁니다."""

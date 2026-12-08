@@ -29,7 +29,7 @@ import urllib.parse
 import uuid
 from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 
-VERSION = "1.7"
+VERSION = "1.8"
 PORT = 8765
 ALLOWED_ORIGINS = [
     "https://heatlove-1.github.io",
@@ -568,19 +568,33 @@ def check_update():
     if not FROZEN or os.name != "nt" or "--no-update" in sys.argv:
         return False
     import urllib.request
-    req = urllib.request.Request("https://api.github.com/repos/%s/releases/latest" % REPO,
-                                 headers={"User-Agent": "AD-Helper", "Accept": "application/vnd.github+json"})
-    with urllib.request.urlopen(req, timeout=15) as r:
-        rel = json.loads(r.read().decode("utf-8"))
-    tag = rel.get("tag_name") or ""
-    asset = next((a for a in rel.get("assets", []) if a.get("name", "").endswith(".exe")), None)
-    if not tag or not asset:
+    import urllib.error
+    # GitHub API는 학교처럼 여러 PC가 한 주소로 나가면 한도(시간당 60번)에 걸려서, 웹 주소의 넘겨주기로 최신 판을 알아냅니다.
+    class _NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *a, **k):
+            return None
+    ua = {"User-Agent": "AD-Helper"}
+    loc = ""
+    try:
+        urllib.request.build_opener(_NoRedirect).open(
+            urllib.request.Request("https://github.com/%s/releases/latest/download/AD-Hangul-Helper.exe" % REPO, headers=ua), timeout=15)
+    except urllib.error.HTTPError as e:
+        loc = e.headers.get("Location") or ""
+    m = re.search(r"/releases/download/([^/]+)/", loc)
+    tag = m.group(1) if m else ""
+    if not tag:
         return False
-    url = asset.get("browser_download_url")
+    url = "https://github.com/%s/releases/download/%s/AD-Hangul-Helper.exe" % (REPO, tag)
+    size = 0
+    with urllib.request.urlopen(urllib.request.Request(url, headers=dict(ua, Range="bytes=0-0")), timeout=30) as r:
+        cr = r.headers.get("Content-Range") or ""
+        if "/" in cr:
+            size = int(cr.rsplit("/", 1)[-1])
     target = INSTALLED or sys.executable
     # 파일 크기가 같으면 같은 판(새로 만든 exe는 크기가 달라짐)
-    if asset.get("size") and os.path.exists(target) and os.path.getsize(target) == asset.get("size"):
+    if not size or (os.path.exists(target) and os.path.getsize(target) == size):
         _write_update({"tag": tag, "at": time.time()})
+        log("업데이트 확인: 최신(%s)입니다." % tag)
         return False
     new = target + ".new"
     log("새 도우미(%s)를 받는 중…" % tag)
