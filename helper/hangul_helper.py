@@ -129,6 +129,22 @@ def autostart_set(on):
                 pass
 
 
+def register_protocol():
+    """AD 화면의 [바탕화면에 꺼내기]로 꺼진 도우미를 다시 켤 수 있게 adhelper:// 주소를 등록합니다(이 사용자만)."""
+    if not FROZEN or os.name != "nt":
+        return
+    try:
+        import winreg
+        exe = INSTALLED or sys.executable
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\adhelper") as k:
+            winreg.SetValueEx(k, None, 0, winreg.REG_SZ, "URL:AD 도우미")
+            winreg.SetValueEx(k, "URL Protocol", 0, winreg.REG_SZ, "")
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\adhelper\shell\open\command") as k:
+            winreg.SetValueEx(k, None, 0, winreg.REG_SZ, '"%s" --quiet --wake "%%1"' % exe)
+    except Exception as e:
+        log("adhelper:// 등록 실패: %s" % e)
+
+
 def origin_ok(origin):
     if not origin:
         return True   # 브라우저가 아닌 곳(직접 실행)에서 온 요청
@@ -648,6 +664,7 @@ def main():
     first = False
     if FROZEN and os.name == "nt":
         INSTALLED = install_copy()
+        register_protocol()
         try:
             if os.path.exists(INSTALLED + ".old"):
                 os.remove(INSTALLED + ".old")
