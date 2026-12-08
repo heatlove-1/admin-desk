@@ -347,7 +347,7 @@
         sub: "Admin Desk",
         tagline: "교육행정 업무 데스크 · 행정직·관리직용",
         version: "1.0",
-        build: "1208.1118",
+        build: "1208.1502",
         // 묶을 때 날짜·시각이 들어갑니다(새 버전이 적용됐는지 확인용)
         credit: "Made by SmartVibe",
         maker: "SmartVibe",
@@ -1165,6 +1165,12 @@
   init_config();
   var base = () => "http://127.0.0.1:" + (state.settings.helperPort || 8765);
   var cache = { at: 0, info: null };
+  async function pingSure() {
+    const a = await ping(true);
+    if (a) return a;
+    await new Promise((r) => setTimeout(r, 600));
+    return ping(true);
+  }
   async function ping(force = false) {
     if (!force && Date.now() - cache.at < 15e3) return cache.info;
     let info = null;
@@ -1190,13 +1196,21 @@
     return new Error("한글 도우미 오류: " + msg);
   }
   async function upload(file) {
-    const r = await fetch(base() + "/upload", {
+    const r = await fetchRetry(base() + "/upload", {
       method: "POST",
       headers: { "X-Filename": encodeURIComponent(file.name) },
       body: file
     });
     if (!r.ok) throw await err(r);
     return (await r.json()).id;
+  }
+  async function fetchRetry(url, opt) {
+    try {
+      return await fetch(url, opt);
+    } catch (e) {
+      await new Promise((r) => setTimeout(r, 800));
+      return fetch(url, opt);
+    }
   }
   function outName(r, fallback) {
     const cd = r.headers.get("X-Filename");
@@ -1342,7 +1356,7 @@
   async function openFileActions(inFiles, preset = "") {
     const files2 = inFiles.slice();
     if (!files2.length) return;
-    const info = await ping();
+    const info = await pingSure();
     const body = h('<div class="fa"></div>');
     body.appendChild(h('<p class="muted small">파일 ' + files2.length + "개 · 합칠 때는 아래 순서대로 이어 붙입니다.</p>"));
     const list2 = fileListEl(files2, files2.length > 1);
@@ -1537,7 +1551,7 @@
       for (const f of files2) bufs.push({ name: f.name, buf: await f.arrayBuffer() });
       const r = await mergeHwpx(bufs, note);
       if (!r.sameStyle) {
-        const info = await ping(true);
+        const info = await pingSure();
         if (info) {
           note("양식이 다른 파일이 있어 한글 도우미로 합칩니다…");
           const m = await merge(files2, "hwpx", note);
@@ -7364,17 +7378,33 @@ function out(o) {
     let dc = 0;
     const ov = h('<div id="dropOverlay"><div>📂 놓으면 무엇을 할지 고를 수 있어요<br><small>한글 용량 줄이기 · PDF 변환 · 합치기 · 공문 참고 자료</small></div></div>');
     document.body.appendChild(ov);
+    let lastOver = 0, watch = null;
+    const hide = () => {
+      dc = 0;
+      ov.classList.remove("on");
+      clearInterval(watch);
+      watch = null;
+    };
     window.addEventListener("dragenter", (e) => {
       if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files")) {
         dc++;
         ov.classList.add("on");
+        lastOver = Date.now();
+        if (!watch) watch = setInterval(() => {
+          if (Date.now() - lastOver > 400) hide();
+        }, 200);
       }
     });
-    window.addEventListener("dragleave", () => {
+    window.addEventListener("dragleave", (e) => {
       dc = Math.max(0, dc - 1);
-      if (!dc) ov.classList.remove("on");
+      if (!dc || !e.relatedTarget) hide();
     });
-    window.addEventListener("dragover", (e) => e.preventDefault());
+    window.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      lastOver = Date.now();
+    });
+    window.addEventListener("dragend", hide);
+    window.addEventListener("drop", hide, true);
     window.addEventListener("drop", (e) => {
       dc = 0;
       ov.classList.remove("on");
