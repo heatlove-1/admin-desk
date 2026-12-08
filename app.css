@@ -558,3 +558,19 @@ body.native-av #avatar, body.native-av .av-panel:not(.in-pip), body.native-av [d
 .pg-step > div { padding-top: 4px }
 .pg-step small { display: block; color: var(--sub); margin-top: 2px }
 .pg-wait { margin: 4px 0 0; color: var(--accent); font-weight: 600; animation: breathe 1.6s ease-in-out infinite }
+
+/* ---- 일정: 목록 보기 · 폰에서 읽기 쉽게 ---- */
+.agenda { display: flex; flex-direction: column; gap: 12px }
+.ag-day { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; scroll-margin-top: 70px }
+.ag-day.today { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 20%, transparent) }
+.ag-day.past { opacity: .75 }
+.ag-h { cursor: pointer; display: flex; align-items: center; gap: 6px; flex-wrap: wrap }
+.ag-day.fold > .item { display: none }
+.ag-day.fold .ag-h::after { content: '▸ 펼치기'; margin-left: auto; font-size: .8em; color: var(--sub) }
+.cal-list [data-day], .cal-list [data-seltitle] { display: none }
+@media (max-width: 700px) {
+  .cal .ev-t { display: none }
+  .cal .ev { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.25; max-height: calc(2.5em + 4px); font-size: .66em; padding: 2px 3px; word-break: break-all }
+  .cal-d { padding: 2px; min-height: 72px }
+  .page-head .row { flex-wrap: wrap }
+}

@@ -347,7 +347,7 @@
         sub: "Admin Desk",
         tagline: "교육행정 업무 데스크 · 행정직·관리직용",
         version: "1.0",
-        build: "1208.0936",
+        build: "1208.1118",
         // 묶을 때 날짜·시각이 들어갑니다(새 버전이 적용됐는지 확인용)
         credit: "Made by SmartVibe",
         maker: "SmartVibe",
@@ -3588,24 +3588,35 @@
   }
   var calMonth = null;
   var calSel = null;
-  function renderSchedule(el) {
-    const now = /* @__PURE__ */ new Date();
-    if (!calMonth) calMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-    if (!calSel) calSel = todayStr();
-    el.innerHTML = "";
-    const y = calMonth.getFullYear(), m = calMonth.getMonth();
-    const page = h(`<div class="page"><div class="page-head row between"><h2>📅 일정</h2>
-    <div class="row gap"><button class="btn sm" data-prev>◀</button><b class="cal-title">${y}년 ${m + 1}월</b><button class="btn sm" data-next>▶</button><button class="btn sm" data-today>오늘</button><button class="btn sm" data-print>인쇄</button></div></div>
-    <div class="cal-wrap"><div class="cal">${"일월화수목금토".split("").map((d, i) => '<div class="cal-h' + (i === 0 ? " sun" : i === 6 ? " sat" : "") + '">' + d + "</div>").join("")}</div>
-    <div class="cal-side card"><h3 data-seltitle></h3>
-      <div class="addbar col"><input class="inp" data-t placeholder="일정 제목 (예: 학교체육 협의회)"><div class="row gap"><select class="inp" data-tm>${timeOpts("")}</select><input class="inp grow" data-pl placeholder="장소"></div>
-      <div class="row gap wrap"><label class="small"><input type="checkbox" data-dl> 마감도 등록</label><span class="grow"></span><button class="btn sm" data-more>자세히</button><button class="btn primary sm" data-add>추가</button></div></div>
-      <div data-day></div></div></div></div>`);
-    el.appendChild(page);
-    const cal = $(".cal", page);
-    const first = new Date(y, m, 1);
-    const start2 = addDays(first, -first.getDay());
-    const t2 = todayStr();
+  var isPhone = () => document.body.classList.contains("phone") || window.innerWidth < 700;
+  function calView() {
+    try {
+      return localStorage.getItem("ad_cal_view") || (isPhone() ? "list" : "month");
+    } catch (e) {
+      return "month";
+    }
+  }
+  function showDay(ds, items, el) {
+    const body = h('<div class="list-modal"></div>');
+    const draw = () => {
+      body.innerHTML = "";
+      const its = dayItems(ds);
+      if (!its.length) body.innerHTML = '<p class="muted">이 날은 항목이 없어요.</p>';
+      its.forEach(([k, x]) => body.appendChild(itemCard(x, k, { showKind: true, body: false })));
+    };
+    draw();
+    const off = onChange(() => setTimeout(draw, 0));
+    openModal({
+      title: "📅 " + dateLabel(ds) + (ds === todayStr() ? " (오늘)" : ""),
+      body,
+      wide: true,
+      buttons: [{ label: "+ 이 날 일정 추가", onClick: () => {
+        editItem("일정", null, { date: ds });
+        return false;
+      } }, { label: "닫기", value: null }]
+    }).then(off);
+  }
+  function dayMap() {
     const byDay = {};
     const put = (ds, x, k) => {
       (byDay[ds] = byDay[ds] || []).push([k, x]);
@@ -3624,25 +3635,91 @@
     }
     for (const x of state.deadlines) if (x.date && !x.hidden) put(x.date, x, "마감");
     for (const x of state.tasks) if (x.date && !x.hidden) put(x.date, x, "업무");
-    for (let i = 0; i < 42; i++) {
+    for (const k in byDay) byDay[k].sort((a, b) => (a[1].done ? 1 : 0) - (b[1].done ? 1 : 0) || (a[1].time || "99").localeCompare(b[1].time || "99"));
+    return byDay;
+  }
+  function dayItems(ds) {
+    return dayMap()[ds] || [];
+  }
+  function renderAgenda(box, y, m) {
+    const byDay = dayMap(), t2 = todayStr();
+    const days = Object.keys(byDay).filter((d) => d.startsWith(y + "-" + String(m + 1).padStart(2, "0"))).sort();
+    box.innerHTML = "";
+    if (!days.length) {
+      box.innerHTML = '<p class="muted card">이 달에는 등록된 항목이 없어요.</p>';
+      return;
+    }
+    let todayEl = null;
+    for (const ds of days) {
+      const its = byDay[ds];
+      const allDone = its.every(([, x]) => x.done);
+      const hn = holidayName(ds);
+      const g = h('<div class="ag-day' + (ds === t2 ? " today" : "") + (ds < t2 ? " past" : "") + '"><div class="ag-h"><b>' + esc(dateLabel(ds)) + "</b>" + (ds === t2 ? ' <span class="pill">오늘</span>' : "") + (hn ? ' <span class="hol-n">' + esc(hn) + "</span>" : "") + ' <span class="muted small">' + its.length + "건" + (allDone ? " · 모두 완료" : "") + "</span></div></div>");
+      its.forEach(([k, x]) => g.appendChild(itemCard(x, k, { showKind: true, body: false })));
+      if (ds < t2 && allDone) g.classList.add("fold");
+      g.querySelector(".ag-h").onclick = () => g.classList.toggle("fold");
+      box.appendChild(g);
+      if (!todayEl && ds >= t2) todayEl = g;
+    }
+    if (todayEl) setTimeout(() => todayEl.scrollIntoView({ block: "start", behavior: "smooth" }), 60);
+  }
+  function renderSchedule(el) {
+    const now = /* @__PURE__ */ new Date();
+    if (!calMonth) calMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+    if (!calSel) calSel = todayStr();
+    el.innerHTML = "";
+    const y = calMonth.getFullYear(), m = calMonth.getMonth();
+    const page = h(`<div class="page"><div class="page-head row between"><h2>📅 일정</h2>
+    <div class="row gap"><button class="btn sm" data-prev>◀</button><b class="cal-title">${y}년 ${m + 1}월</b><button class="btn sm" data-next>▶</button><button class="btn sm" data-today>오늘</button><button class="btn sm" data-view>${calView() === "list" ? "🗓 달력" : "☰ 목록"}</button><button class="btn sm" data-print>인쇄</button></div></div>
+    <div class="cal-wrap"><div class="cal">${"일월화수목금토".split("").map((d, i) => '<div class="cal-h' + (i === 0 ? " sun" : i === 6 ? " sat" : "") + '">' + d + "</div>").join("")}</div>
+    <div class="cal-side card"><h3 data-seltitle></h3>
+      <div class="addbar col"><input class="inp" data-t placeholder="일정 제목 (예: 학교체육 협의회)"><div class="row gap"><select class="inp" data-tm>${timeOpts("")}</select><input class="inp grow" data-pl placeholder="장소"></div>
+      <div class="row gap wrap"><label class="small"><input type="checkbox" data-dl> 마감도 등록</label><span class="grow"></span><button class="btn sm" data-more>자세히</button><button class="btn primary sm" data-add>추가</button></div></div>
+      <div data-day></div></div></div></div>`);
+    el.appendChild(page);
+    $("[data-view]", page).onclick = () => {
+      try {
+        localStorage.setItem("ad_cal_view", calView() === "list" ? "month" : "list");
+      } catch (e) {
+      }
+      renderSchedule(el);
+    };
+    const listMode = calView() === "list";
+    page.classList.toggle("cal-list", listMode);
+    if (listMode) {
+      $(".cal", page).replaceWith(h('<div class="agenda" data-agenda></div>'));
+      renderAgenda($("[data-agenda]", page), y, m);
+    }
+    const cal = $(".cal", page);
+    const first = new Date(y, m, 1);
+    const start2 = addDays(first, -first.getDay());
+    const t2 = todayStr();
+    const byDay = dayMap();
+    for (let i = 0; i < (listMode ? 0 : 42); i++) {
       const d = addDays(start2, i), ds = ymd(d);
       if (i >= 35 && d.getMonth() !== m) break;
-      const items = (byDay[ds] || []).sort((a, b) => (a[1].time || "99").localeCompare(b[1].time || "99"));
+      const items = byDay[ds] || [];
       const hn = holidayName(ds);
       const cell2 = h('<div class="cal-d' + (d.getMonth() !== m ? " out" : "") + (ds === t2 ? " today" : "") + (ds === calSel ? " sel" : "") + (d.getDay() === 0 || hn ? " sun" : d.getDay() === 6 ? " sat" : "") + '"><span class="n">' + d.getDate() + "</span>" + (hn ? '<span class="hol-n">' + esc(hn) + "</span>" : "") + "</div>");
+      const phone = isPhone();
       items.slice(0, 4).forEach(([k, x]) => {
-        const ev = h('<div class="ev k-' + k + (x.done ? " done" : "") + '" title="' + esc(x.title) + '">' + esc((x.time ? x.time + " " : "") + x.title) + "</div>");
+        const ev = h('<div class="ev k-' + k + (x.done ? " done" : "") + '" title="' + esc((x.time ? x.time + " " : "") + x.title) + '">' + (x.time ? '<span class="ev-t">' + esc(x.time) + "</span> " : "") + '<span class="ev-n">' + esc(x.title) + "</span></div>");
         ev.onclick = (e) => {
           e.stopPropagation();
           calSel = ds;
-          showDetail(x, k);
+          if (phone) showDay(ds);
+          else showDetail(x, k);
         };
         cell2.appendChild(ev);
       });
       if (items.length > 4) cell2.appendChild(h('<div class="ev more">+' + (items.length - 4) + "</div>"));
       cell2.onclick = () => {
         calSel = ds;
-        renderSchedule(el);
+        if (phone) {
+          $$(".cal-d.sel", page).forEach((c) => c.classList.remove("sel"));
+          cell2.classList.add("sel");
+          showDay(ds);
+        } else renderSchedule(el);
       };
       cell2.ondblclick = () => editItem("일정", null, { date: ds });
       cal.appendChild(cell2);
