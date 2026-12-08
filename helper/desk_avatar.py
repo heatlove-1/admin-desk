@@ -821,14 +821,12 @@ class Avatar:
             _log("windnd 없음: %s" % e)
             self.root.after(3000, lambda: self.say("⚠ 파일 끌어 놓기를 켜지 못했어요.\n(windnd 없음) 도우미를 새로 받아 주세요.", 10, "sorry"))
             return
-        ok = 0
-        for w in (self.lbl, self.root):
-            try:
-                windnd.hook_dropfiles(w, func=self.on_drop, force_unicode=True)
-                ok += 1
-            except Exception as e:
-                _log("끌어 놓기 연결 실패: %s" % e)
-        _log("끌어 놓기 연결 %d곳" % ok)
+        try:
+            windnd.hook_dropfiles(self.lbl, func=self.on_drop, force_unicode=True)
+            _log("끌어 놓기 연결됨")
+        except Exception as e:
+            _log("끌어 놓기 연결 실패: %s" % e)
+            self.root.after(3000, lambda: self.say("⚠ 파일 끌어 놓기를 켜지 못했어요.", 8, "sorry"))
 
     def on_drop(self, files):
         _log("파일 받음: %d개" % len(files or []))
