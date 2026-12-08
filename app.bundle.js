@@ -347,7 +347,7 @@
         sub: "Admin Desk",
         tagline: "교육행정 업무 데스크 · 행정직·관리직용",
         version: "1.0",
-        build: "1208.0930",
+        build: "1208.0936",
         // 묶을 때 날짜·시각이 들어갑니다(새 버전이 적용됐는지 확인용)
         credit: "Made by SmartVibe",
         maker: "SmartVibe",
@@ -1170,7 +1170,7 @@
     let info = null;
     try {
       const ctl = new AbortController();
-      const t2 = setTimeout(() => ctl.abort(), 1500);
+      const t2 = setTimeout(() => ctl.abort(), 3e3);
       const r = await fetch(base() + "/ping", { signal: ctl.signal });
       clearTimeout(t2);
       if (r.ok) info = await r.json();
@@ -1995,6 +1995,7 @@
   var pollT = null;
   var lastPush = "";
   var handlers = {};
+  var fails = 0;
   var listeners2 = [];
   var nativeOn = () => on;
   function onNative(fn) {
@@ -2032,9 +2033,13 @@
     try {
       await avatarState(p);
       lastPush = key;
+      fails = 0;
     } catch (e) {
-      setOn(false);
+      miss();
     }
+  }
+  function miss() {
+    if (++fails >= 3) setOn(false);
   }
   function setOn(v) {
     if (v === on) return;
@@ -2048,17 +2053,22 @@
     if (on) {
       try {
         const r = await avatarInbox();
+        fails = 0;
         if (r.avatar && !r.avatar.running) setOn(false);
         for (const c of r.cmds || []) await run(c);
       } catch (e) {
-        setOn(false);
+        miss();
       }
     }
     pollT = setTimeout(poll, document.visibilityState === "visible" ? 1500 : 5e3);
   }
   async function check() {
     const info = await ping(true);
-    setOn(!!(info && info.avatar && info.avatar.running));
+    if (info && info.avatar && info.avatar.running) {
+      fails = 0;
+      setOn(true);
+    } else if (info) setOn(false);
+    else miss();
   }
   async function run(c) {
     const h2 = handlers;
@@ -6270,7 +6280,7 @@ function out(o) {
       });
       if (!files2.length) return;
       const map = new Map(files2.map((f) => [f.name, f]));
-      let done = 0, miss = 0;
+      let done = 0, miss2 = 0;
       toast("사진을 넣는 중…", 3e3);
       for (const it of legacyItems()) {
         const left = [];
@@ -6278,7 +6288,7 @@ function out(o) {
           const f = map.get(String(name).split(/[\\/]/).pop());
           if (!f) {
             left.push(name);
-            miss++;
+            miss2++;
             continue;
           }
           try {
@@ -6289,14 +6299,14 @@ function out(o) {
             done++;
           } catch (e) {
             left.push(name);
-            miss++;
+            miss2++;
           }
         }
         if (left.length) it.images_legacy = left;
         else delete it.images_legacy;
       }
       save("import");
-      toast("사진 " + done + "장을 붙였습니다" + (miss ? " · 못 찾은 사진 " + miss + "장" : ""), 5e3);
+      toast("사진 " + done + "장을 붙였습니다" + (miss2 ? " · 못 찾은 사진 " + miss2 + "장" : ""), 5e3);
       drawPhotos(page);
     };
   }
