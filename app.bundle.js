@@ -347,7 +347,7 @@
         sub: "Admin Desk",
         tagline: "교육행정 업무 데스크 · 행정직·관리직용",
         version: "1.0",
-        build: "1208.0915",
+        build: "1208.0930",
         // 묶을 때 날짜·시각이 들어갑니다(새 버전이 적용됐는지 확인용)
         credit: "Made by SmartVibe",
         maker: "SmartVibe",
@@ -7437,27 +7437,66 @@ function out(o) {
     console.error(e);
     document.body.appendChild(h('<pre class="fatal"></pre>')).textContent = "시작하지 못했습니다: " + e.message;
   });
+  var helperSeen = false;
+  try {
+    helperSeen = localStorage.getItem("ad_helper_seen") === "1";
+  } catch (e) {
+  }
+  onNative((v) => {
+    if (v) {
+      helperSeen = true;
+      try {
+        localStorage.setItem("ad_helper_seen", "1");
+      } catch (e) {
+      }
+    }
+  });
+  function wakeHelper() {
+    const f = document.createElement("iframe");
+    f.style.display = "none";
+    f.src = "adhelper://wake";
+    document.body.appendChild(f);
+    setTimeout(() => f.remove(), 3e3);
+  }
   async function offerDesktopAvatar() {
     if (await recheckNative()) return toast("비서가 이미 바탕화면에 있어요 😊");
     const body = h(`<div class="pop-guide">
-    <div class="pg-step"><b>1</b><div>아래 <b>[⬇ 받기]</b>를 눌러요.</div></div>
-    <div class="pg-step"><b>2</b><div>받은 파일을 <b>열어요</b>.<small>파란 창이 뜨면 <b>[추가 정보] → [실행]</b></small></div></div>
-    <div class="pg-step"><b>3</b><div>끝! 비서가 바탕화면으로 나와요.<small>컴퓨터를 켤 때마다 같이 켜져요.</small></div></div>
-    <p class="pg-wait" data-wait hidden>⏳ 비서가 나오기를 기다리는 중…</p>
+    <div data-wake ${helperSeen ? "" : "hidden"}>
+      <p class="pg-wait">⏳ 비서를 깨우는 중…</p>
+      <p class="muted small">브라우저가 <b>"AD-Hangul-Helper을(를) 여시겠습니까?"</b>라고 물으면 <b>[항상 허용]</b>에 체크하고 <b>[열기]</b>를 눌러 주세요. 다음부터는 묻지 않아요.</p>
+      <p class="small">안 나오면 → <button class="btn xs" data-again>다시 깨우기</button> 또는 아래 [⬇ 받기]로 새로 받아 주세요.</p>
+    </div>
+    <div data-first ${helperSeen ? "hidden" : ""}>
+      <div class="pg-step"><b>1</b><div>아래 <b>[⬇ 받기]</b>를 눌러요.</div></div>
+      <div class="pg-step"><b>2</b><div>받은 파일을 <b>열어요</b>.<small>파란 창이 뜨면 <b>[추가 정보] → [실행]</b></small></div></div>
+      <div class="pg-step"><b>3</b><div>끝! 비서가 바탕화면으로 나와요.<small>컴퓨터를 켤 때마다 같이 켜지고, 업데이트도 알아서 해요. 다시 받을 일은 없어요.</small></div></div>
+      <p class="pg-wait" data-wait hidden>⏳ 비서가 나오기를 기다리는 중…</p>
+      <p class="small muted">이미 받은 적이 있으면 → <button class="btn xs" data-try>받지 않고 켜 보기</button></p>
+    </div>
   </div>`);
     let timer2 = null;
     const v = await openModal({
-      title: "📌 비서를 바탕화면에 꺼내기",
+      title: helperSeen ? "📌 비서 깨우기" : "📌 비서를 바탕화면에 꺼내기",
       body,
-      buttons: [{ label: "닫기", value: null }, { label: "⬇ 받기", kind: "primary", onClick: () => {
+      buttons: [{ label: "닫기", value: null }, { label: "⬇ 받기", kind: helperSeen ? "" : "primary", onClick: () => {
         location.href = HELPER_EXE_URL;
-        $("[data-wait]", body).hidden = false;
+        const w = $("[data-wait]", body);
+        if (w) w.hidden = false;
         return false;
       } }],
       onOpen: (b, close) => {
+        if (helperSeen) wakeHelper();
+        const again = $("[data-again]", b);
+        if (again) again.onclick = wakeHelper;
+        const tr = $("[data-try]", b);
+        if (tr) tr.onclick = () => {
+          wakeHelper();
+          $("[data-wake]", b).hidden = false;
+          $("[data-first]", b).hidden = true;
+        };
         timer2 = setInterval(async () => {
           if (await recheckNative()) close("ok");
-        }, 2500);
+        }, 2e3);
       }
     });
     clearInterval(timer2);
