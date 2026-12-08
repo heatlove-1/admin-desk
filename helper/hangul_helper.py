@@ -27,9 +27,9 @@ import traceback
 import queue
 import urllib.parse
 import uuid
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 
-VERSION = "1.4"
+VERSION = "1.5"
 PORT = 8765
 ALLOWED_ORIGINS = [
     "https://heatlove-1.github.io",
@@ -350,6 +350,7 @@ def cleanup():
 
 # ---------------------------------------------------------------- HTTP
 class Handler(BaseHTTPRequestHandler):
+    timeout = 15          # 말없이 붙잡고 있는 연결은 15초 뒤 끊음
     server_version = "HangulHelper/" + VERSION
 
     def log_message(self, fmt, *args):
@@ -527,15 +528,17 @@ class Handler(BaseHTTPRequestHandler):
             self._json(500, {"error": str(e)})
 
 
-class LocalServer(HTTPServer):
-    """윈도우는 같은 포트를 두 프로그램이 함께 잡을 수 있어(주소 재사용) 막아 둡니다."""
+class LocalServer(ThreadingHTTPServer):
+    """여러 요청을 동시에 받습니다(브라우저가 미리 열어 두고 안 쓰는 연결 하나가 나머지를 막지 않게).
+    윈도우는 같은 포트를 두 프로그램이 함께 잡을 수 있어(주소 재사용) 막아 둡니다."""
+    daemon_threads = True
     allow_reuse_address = os.name != "nt"     # 리눅스·맥은 같이 잡을 수 없어 그대로 둠
 
     def server_bind(self):
         import socket
         if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-        HTTPServer.server_bind(self)
+        ThreadingHTTPServer.server_bind(self)
 
 
 # ---------------------------------------------------------------- 스스로 업데이트
