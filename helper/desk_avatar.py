@@ -953,19 +953,56 @@ class Avatar:
         items = [(icons.get(k, "•"), names.get(k, lab), ("%sMB 이하" % tmb) if k == "compress" else "", (lambda k=k: self.start_job(k, paths))) for k, lab in acts]
         items.append(("🖥", "AD 열기", "", lambda: self.send_to_web(paths)))
         n = len(items)
-        # 무지개 모양: 단추 수에 맞춰 벌어지는 각도, 이웃 단추가 겹치지 않는 반지름
-        D = self.px(78)
-        span = math.radians(140 if n <= 3 else 170 if n == 4 else 200)
-        start = math.pi + (math.pi - span) / 2
-        step = span / (n - 1) if n > 1 else 0
-        R = max(self.px(108), (D + self.px(12)) / (2 * math.sin(step / 2)) if n > 1 else 0)
-        Rx, Ry = R * 1.12, R * 0.92
-        W = int(2 * Rx + D + self.px(40))
-        top = Ry + D / 2 + self.px(44)
-        low = max(0.0, -Ry * math.sin(start)) + D / 2 + self.px(30)
-        H = int(top + low)
-        cx, cy = W // 2, int(top)
-        pos = [(cx + Rx * math.cos(start + i * step), cy + Ry * math.sin(start + i * step)) for i in range(n)] if n > 1 else [(cx, cy - Ry)]
+        # 무지개 모양: 비서 얼굴을 가운데 두고 단추를 펼침. 화면 가장자리면 반대쪽으로 부채처럼.
+        D = self.px(78 if n <= 4 else 70)
+        sub_h = self.px(26)
+        first = os.path.basename(paths[0])
+        title = (first if len(first) <= 16 else first[:15] + "…") + (" 외 %d개" % (len(paths) - 1) if len(paths) > 1 else "") + "  ·  무엇을 할까요?"
+        tfont = (FONT, 10, "bold")
+        try:
+            import tkinter.font as tkfont
+            tw = tkfont.Font(root=self.root, font=tfont).measure(title) + self.px(62)
+        except Exception:
+            tw = len(title) * self.px(11) + self.px(62)
+        th_ = self.px(30)
+        l, t, rr, b = self.area()
+        ax, ay = self.root.winfo_x(), self.root.winfo_y()
+        asx, asy = ax + self.W // 2, ay + self.px(60)          # 비서 얼굴 가운데(화면 좌표)
+
+        def layout(kind):
+            if kind == "center":
+                span = math.radians(140 if n <= 3 else 170 if n == 4 else 200)
+                start = math.pi + (math.pi - span) / 2
+            else:
+                # 왼쪽 부채: 왼쪽 옆 → 머리 위 / 오른쪽 부채: 머리 위 → 오른쪽 옆
+                span = math.radians(min(115, 70 + 10 * n))
+                start = 1.5 * math.pi - math.radians(2) - span if kind == "left" else 1.5 * math.pi + math.radians(2)
+            step = span / (n - 1) if n > 1 else 0
+            R = max(self.px(108), (D + self.px(12)) / (2 * math.sin(step / 2))) if n > 1 else self.px(108)
+            Rx, Ry = R * 1.12, R * 0.92
+            angs = [start + i * step for i in range(n)] if n > 1 else [start + span / 2]
+            pts = [(Rx * math.cos(g), Ry * math.sin(g)) for g in angs]
+            minx = min(p[0] for p in pts) - D / 2
+            maxx = max(p[0] for p in pts) + D / 2
+            miny = min(p[1] for p in pts) - D / 2
+            maxy = max(p[1] for p in pts) + D / 2 + sub_h
+            # 제목: 가운데 무지개면 가운데, 부채면 화면 안쪽으로 맞춤
+            tcx = (minx + maxx) / 2 if kind == "center" else (maxx - tw / 2 if kind == "left" else minx + tw / 2)
+            tty = miny - self.px(8) - th_
+            minx, maxx = min(minx, tcx - tw / 2), max(maxx, tcx + tw / 2)
+            pad = self.px(6)
+            return {"pts": pts, "box": (minx - pad, tty - pad, maxx + pad, maxy + pad), "tcx": tcx, "tty": tty}
+
+        def over(L):
+            x0, y0, x1, y1 = L["box"]
+            return max(0, l + 2 - (asx + x0)) + max(0, asx + x1 - (rr - 2)) + max(0, t + 2 - (asy + y0))
+        order = ["center"] + (["left", "right"] if (asx - l) > (rr - asx) else ["right", "left"])
+        cands = [layout(k) for k in order]
+        L = min(cands, key=lambda c: (over(c), cands.index(c)))
+        x0, y0, x1, y1 = L["box"]
+        W, H = int(x1 - x0), int(y1 - y0)
+        cx, cy = int(-x0), int(-y0)                               # 캔버스 안에서 얼굴 자리
+        pos = [(cx + px_, cy + py_) for px_, py_ in L["pts"]]
         win = tk.Toplevel(self.root)
         win.overrideredirect(True)
         win.attributes("-topmost", True)
@@ -977,15 +1014,11 @@ class Avatar:
         cv = tk.Canvas(win, width=W, height=H, bg=KEY, highlightthickness=0, bd=0)
         cv.pack()
         self._arc_imgs = []
-        # 제목 알약(맨 위 단추 바로 위)
-        first = os.path.basename(paths[0])
-        title = (first if len(first) <= 22 else first[:20] + "…") + (" 외 %d개" % (len(paths) - 1) if len(paths) > 1 else "")
-        ty = int(cy - Ry - D / 2 - self.px(22))
-        tid = cv.create_text(cx - self.px(10), ty, text=title + "  ·  무엇을 할까요?", font=(FONT, 10, "bold"), fill=th["fg"])
-        x1, y1, x2, y2 = cv.bbox(tid)
-        round_rect(cv, x1 - self.px(14), y1 - self.px(6), x2 + self.px(34), y2 + self.px(6), self.px(14), fill=th["card"], outline=th["border"])
-        cv.tag_raise(tid)
-        xid = cv.create_text(x2 + self.px(20), (y1 + y2) // 2, text="✕", font=(FONT, 11, "bold"), fill=th["sub"])
+        # 제목 알약(단추들 위)
+        tcx, tcy = cx + L["tcx"], cy + L["tty"] + th_ / 2
+        round_rect(cv, tcx - tw / 2, tcy - th_ / 2, tcx + tw / 2, tcy + th_ / 2, th_ / 2, fill=th["card"], outline=th["border"])
+        cv.create_text(tcx - self.px(12), tcy, text=title, font=tfont, fill=th["fg"])
+        xid = cv.create_text(tcx + tw / 2 - self.px(18), tcy, text="✕", font=(FONT, 11, "bold"), fill=th["sub"])
         cv.tag_bind(xid, "<Button-1>", lambda e: self.hide_bubble())
         # 단추들(빨주노초파남보 순서)
         targets = []
@@ -1018,11 +1051,9 @@ class Avatar:
             cv.tag_bind(tag, "<Enter>", enter)
             cv.tag_bind(tag, "<Leave>", leave)
             cv.tag_bind(tag, "<Button-1>", click)
-        # 자리: 둥근 단추 가운데가 비서 머리 위에 오게, 모니터 안으로
-        l, t, rr, b = self.area()
-        ax, ay = self.root.winfo_x(), self.root.winfo_y()
-        x = ax + self.W // 2 - cx
-        y = ay + self.px(60) - cy          # 무지개 가운데 = 비서 얼굴 높이
+        # 자리: 얼굴 자리(cx, cy)가 비서 얼굴에 오게, 모니터 안으로
+        x = asx - cx
+        y = asy - cy
         x = max(l + 4, min(x, rr - W - 4))
         y = max(t + 4, min(y, b - H - 4))
         win.geometry("+%d+%d" % (x, y))
