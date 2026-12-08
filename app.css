@@ -574,3 +574,23 @@ body.native-av #avatar, body.native-av .av-panel:not(.in-pip), body.native-av [d
   .cal-d { padding: 2px; min-height: 72px }
   .page-head .row { flex-wrap: wrap }
 }
+
+/* ---- PDF 쪽 편집 ---- */
+.pe-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; max-height: 52vh; overflow: auto; padding: 6px; margin: 10px 0; background: var(--bg); border-radius: 12px }
+.pe-card { background: var(--card); border: 2px solid var(--border); border-radius: 12px; padding: 6px; cursor: grab; user-select: none }
+.pe-card.sel { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent) }
+.pe-card.del { opacity: .35 }
+.pe-card.del .pe-th { filter: grayscale(1) }
+.pe-th { height: 160px; display: flex; align-items: center; justify-content: center; overflow: hidden; background: #fff; border-radius: 8px }
+.pe-img { transition: transform .2s; display: flex; align-items: center; justify-content: center }
+.pe-img img { max-width: 140px; max-height: 150px; box-shadow: 0 2px 8px rgba(0,0,0,.15) }
+.pe-ph { width: 106px; height: 150px; display: flex; align-items: center; justify-content: center; border: 1px solid #ddd; color: #999; font-size: 28px; font-weight: 800 }
+.pe-bar { display: flex; align-items: center; gap: 4px; margin-top: 4px }
+.pe-bar .sp { flex: 1 }
+.pe-opts { display: flex; align-items: center; gap: 10px; flex-wrap: wrap }
+.inp.sm { padding: 4px 8px; font-size: .9em }
+
+/* ---- 업무 보고 ---- */
+.report .seg { display: flex; gap: 4px; flex-wrap: wrap }
+.rp-out { width: 100%; font-family: inherit; line-height: 1.7; font-size: 1em; white-space: pre }
+.rp-stat { margin: 10px 0 4px }

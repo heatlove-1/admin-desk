@@ -347,7 +347,7 @@
         sub: "Admin Desk",
         tagline: "교육행정 업무 데스크 · 행정직·관리직용",
         version: "1.0",
-        build: "1208.1515",
+        build: "1208.2351",
         // 묶을 때 날짜·시각이 들어갑니다(새 버전이 적용됐는지 확인용)
         credit: "Made by SmartVibe",
         maker: "SmartVibe",
@@ -690,9 +690,9 @@
   function parseTargets(text2) {
     const out = [], seen = /* @__PURE__ */ new Set();
     for (const raw of String(text2 || "").replace(/\r/g, "").split("\n")) {
-      const line = raw.trim();
-      if (!line) continue;
-      const cells = line.includes("	") ? line.split("	") : line.split(/\s*[,，]\s*/);
+      const line2 = raw.trim();
+      if (!line2) continue;
+      const cells = line2.includes("	") ? line2.split("	") : line2.split(/\s*[,，]\s*/);
       let name = (cells[0] || "").trim().replace(/^\d+[.)]?\s*/, "");
       if (!name || /^(학교명|기관명|이름|번호|연번|순번)$/.test(name)) continue;
       const phone = (cells.slice(1).join(" ").match(/0\d{1,2}-?\d{3,4}-?\d{4}/) || [""])[0];
@@ -859,6 +859,413 @@
   init_util();
   init_store();
 
+  // js/pdftools.js
+  init_util();
+  var L = () => window.PDFLib;
+  var STEPS = [[2e3, 0.8, 60], [1600, 0.72, 40], [1300, 0.65, 25], [1100, 0.58, 15], [900, 0.5, 10], [750, 0.45, 8]];
+  async function inflate(bytes) {
+    const ds = new DecompressionStream("deflate");
+    const out = new Blob([bytes]).stream().pipeThrough(ds);
+    return new Uint8Array(await new Response(out).arrayBuffer());
+  }
+  function canvasOf(w, hh) {
+    if (typeof OffscreenCanvas !== "undefined") return new OffscreenCanvas(w, hh);
+    const c = document.createElement("canvas");
+    c.width = w;
+    c.height = hh;
+    return c;
+  }
+  async function toJpeg(cv, q2) {
+    if (cv.convertToBlob) return new Uint8Array(await (await cv.convertToBlob({ type: "image/jpeg", quality: q2 })).arrayBuffer());
+    const b = await new Promise((r) => cv.toBlob(r, "image/jpeg", q2));
+    return new Uint8Array(await b.arrayBuffer());
+  }
+  async function shrinkImage2(dict, bytes, maxSide, q2) {
+    const { PDFName, PDFNumber, PDFArray } = L();
+    const get = (k) => dict.get(PDFName.of(k));
+    let filter2 = get("Filter");
+    if (filter2 instanceof PDFArray) {
+      if (filter2.size() !== 1) return null;
+      filter2 = filter2.get(0);
+    }
+    const fname = filter2 ? String(filter2) : "";
+    const w = get("Width")?.asNumber?.(), hh = get("Height")?.asNumber?.();
+    if (!w || !hh) return null;
+    if (get("ImageMask")?.toString() === "true") return null;
+    const bpc = get("BitsPerComponent")?.asNumber?.() || 8;
+    const cs = String(get("ColorSpace") || "");
+    let src2;
+    if (fname === "/DCTDecode") {
+      if (cs.includes("CMYK") || get("Decode")) return null;
+      src2 = await createImageBitmap(new Blob([bytes], { type: "image/jpeg" }));
+    } else if (fname === "/FlateDecode") {
+      if (bpc !== 8 || get("DecodeParms") || get("Decode")) return null;
+      const comps = cs === "/DeviceRGB" ? 3 : cs === "/DeviceGray" ? 1 : 0;
+      if (!comps) return null;
+      const raw = await inflate(bytes);
+      if (raw.length < w * hh * comps) return null;
+      const id = new ImageData(w, hh), d = id.data;
+      for (let i = 0, j = 0; i < w * hh; i++, j += comps) {
+        d[i * 4] = raw[j];
+        d[i * 4 + 1] = raw[comps === 3 ? j + 1 : j];
+        d[i * 4 + 2] = raw[comps === 3 ? j + 2 : j];
+        d[i * 4 + 3] = 255;
+      }
+      src2 = await createImageBitmap(id);
+    } else return null;
+    const s = Math.min(1, maxSide / Math.max(w, hh));
+    const w2 = Math.max(1, Math.round(w * s)), h2 = Math.max(1, Math.round(hh * s));
+    const cv = canvasOf(w2, h2), cx = cv.getContext("2d");
+    cx.fillStyle = "#fff";
+    cx.fillRect(0, 0, w2, h2);
+    cx.drawImage(src2, 0, 0, w2, h2);
+    src2.close?.();
+    const jpg = await toJpeg(cv, q2);
+    if (jpg.length >= bytes.length * 0.9) return null;
+    const nd = dict.clone();
+    for (const k of ["Filter", "DecodeParms", "Decode", "Length"]) nd.delete(PDFName.of(k));
+    nd.set(PDFName.of("Filter"), PDFName.of("DCTDecode"));
+    nd.set(PDFName.of("Width"), PDFNumber.of(w2));
+    nd.set(PDFName.of("Height"), PDFNumber.of(h2));
+    nd.set(PDFName.of("ColorSpace"), PDFName.of("DeviceRGB"));
+    nd.set(PDFName.of("BitsPerComponent"), PDFNumber.of(8));
+    return { dict: nd, bytes: jpg };
+  }
+  async function compressOnce(buf, maxSide, q2, minKB, note) {
+    const { PDFDocument, PDFName, PDFRawStream } = L();
+    const doc = await PDFDocument.load(buf, { ignoreEncryption: true, updateMetadata: false });
+    const ctx = doc.context;
+    const imgs = [];
+    for (const [ref, obj] of ctx.enumerateIndirectObjects()) {
+      if (!(obj instanceof PDFRawStream)) continue;
+      if (String(obj.dict.get(PDFName.of("Subtype"))) !== "/Image") continue;
+      imgs.push([ref, obj]);
+    }
+    let changed = 0;
+    for (let i = 0; i < imgs.length; i++) {
+      const [ref, obj] = imgs[i];
+      if (obj.contents.length < minKB * 1024) continue;
+      if (note && i % 3 === 0) note("사진 " + (i + 1) + "/" + imgs.length + " 줄이는 중");
+      try {
+        const r = await shrinkImage2(obj.dict, obj.contents, maxSide, q2);
+        if (r) {
+          ctx.assign(ref, PDFRawStream.of(r.dict, r.bytes));
+          changed++;
+        }
+      } catch (e) {
+      }
+    }
+    const out = await doc.save({ useObjectStreams: true });
+    return { bytes: out, changed, images: imgs.length };
+  }
+  async function compressPdf(file, targetMB = 10, note = () => {
+  }) {
+    const buf = await file.arrayBuffer();
+    const target = targetMB * 1024 * 1024;
+    let best = null, step = 0;
+    for (const [side, q2, mk] of STEPS) {
+      step++;
+      note(file.name + " · " + step + "단계(긴 변 " + side + "px)");
+      const r = await compressOnce(buf, side, q2, mk, (m) => note(file.name + " · " + step + "단계 · " + m));
+      if (!best || r.bytes.length < best.bytes.length) best = { ...r, step, side };
+      if (r.bytes.length <= target) break;
+      if (r.images === 0) break;
+    }
+    return {
+      blob: new Blob([best.bytes], { type: "application/pdf" }),
+      name: baseName(file.name) + "_압축.pdf",
+      before: file.size,
+      after: best.bytes.length,
+      changed: best.changed,
+      images: best.images,
+      step: best.step,
+      side: best.side,
+      missed: best.bytes.length > target
+    };
+  }
+  function parseRanges(s, n) {
+    const out = [];
+    for (const part of String(s || "").split(/[,\s]+/).filter(Boolean)) {
+      const m = /^(\d*)\s*[-~]\s*(\d*)$/.exec(part);
+      let a, b;
+      if (m) {
+        a = m[1] ? +m[1] : 1;
+        b = m[2] ? +m[2] : n;
+      } else if (/^\d+$/.test(part)) {
+        a = b = +part;
+      } else continue;
+      a = Math.max(1, Math.min(n, a));
+      b = Math.max(1, Math.min(n, b));
+      if (a > b) [a, b] = [b, a];
+      out.push([a, b]);
+    }
+    return out;
+  }
+  async function pageCount(file) {
+    const doc = await L().PDFDocument.load(await file.arrayBuffer(), { ignoreEncryption: true });
+    return doc.getPageCount();
+  }
+  async function splitPdf(file, rangesText, note = () => {
+  }) {
+    const { PDFDocument } = L();
+    const src2 = await PDFDocument.load(await file.arrayBuffer(), { ignoreEncryption: true });
+    const n = src2.getPageCount();
+    const ranges = rangesText && rangesText.trim() ? parseRanges(rangesText, n) : Array.from({ length: n }, (_, i) => [i + 1, i + 1]);
+    if (!ranges.length) throw new Error("나눌 쪽을 알아보지 못했어요. 예) 1-3, 4-6, 7");
+    const outs = [];
+    const base2 = baseName(file.name);
+    const w = String(n).length;
+    for (const [a, b] of ranges) {
+      note("나누는 중 " + (outs.length + 1) + "/" + ranges.length);
+      const d = await PDFDocument.create();
+      const pages = await d.copyPages(src2, Array.from({ length: b - a + 1 }, (_, i) => a - 1 + i));
+      pages.forEach((p) => d.addPage(p));
+      const bytes = await d.save({ useObjectStreams: true });
+      const tag = a === b ? String(a).padStart(w, "0") + "쪽" : String(a).padStart(w, "0") + "-" + String(b).padStart(w, "0") + "쪽";
+      outs.push({ blob: new Blob([bytes], { type: "application/pdf" }), name: base2 + "_" + tag + ".pdf" });
+    }
+    return outs;
+  }
+  var pdfjsP = null;
+  async function pdfjs() {
+    if (!pdfjsP) {
+      pdfjsP = (async () => {
+        const url = new URL("vendor/pdfjs/pdf.min.mjs", location.href).href;
+        const m = await import(
+          /* @vite-ignore */
+          url
+        );
+        m.GlobalWorkerOptions.workerSrc = new URL("vendor/pdfjs/pdf.worker.min.mjs", location.href).href;
+        return m;
+      })().catch((e) => {
+        pdfjsP = null;
+        throw e;
+      });
+    }
+    return pdfjsP;
+  }
+  async function textPng(text2, { size = 64, color = "#000", alpha = 1, bold = true } = {}) {
+    const font = (bold ? "800 " : "500 ") + size + 'px "Malgun Gothic","맑은 고딕","Noto Sans KR","Noto Sans CJK KR",sans-serif';
+    const m = canvasOf(10, 10).getContext("2d");
+    m.font = font;
+    const w = Math.ceil(m.measureText(text2).width + size * 0.4), hh = Math.ceil(size * 1.4);
+    const cv = canvasOf(w, hh), cx = cv.getContext("2d");
+    cx.font = font;
+    cx.fillStyle = color;
+    cx.globalAlpha = alpha;
+    cx.textBaseline = "middle";
+    cx.fillText(text2, size * 0.2, hh / 2);
+    const blob = cv.convertToBlob ? await cv.convertToBlob({ type: "image/png" }) : await new Promise((r) => cv.toBlob(r, "image/png"));
+    return { bytes: new Uint8Array(await blob.arrayBuffer()), w, h: hh };
+  }
+  async function buildEdited(file, pages, opt = {}) {
+    const { PDFDocument, degrees, StandardFonts, rgb } = L();
+    const src2 = await PDFDocument.load(await file.arrayBuffer(), { ignoreEncryption: true });
+    const d = await PDFDocument.create();
+    const keep = pages.filter((p) => !p.del && (!opt.onlySelected || p.sel));
+    const copied = await d.copyPages(src2, keep.map((p) => p.i));
+    copied.forEach((pg, k) => {
+      const p = keep[k];
+      pg.setRotation(degrees(((pg.getRotation().angle || 0) + p.rot) % 360));
+      d.addPage(pg);
+    });
+    const all = d.getPages();
+    if (opt.wm && opt.wm.trim()) {
+      const t2 = await textPng(opt.wm.trim(), { size: 120, color: "#9ca3af", alpha: 1 });
+      const img2 = await d.embedPng(t2.bytes);
+      for (const pg of all) {
+        const { width, height } = pg.getSize();
+        const sw = Math.min(width, height) * 0.9, sc = sw / t2.w;
+        const iw = t2.w * sc, ih = t2.h * sc;
+        pg.drawImage(img2, { x: width / 2 - iw / 2 * Math.cos(Math.PI / 4) + ih / 2 * Math.sin(Math.PI / 4), y: height / 2 - iw / 2 * Math.sin(Math.PI / 4) - ih / 2 * Math.cos(Math.PI / 4), width: iw, height: ih, rotate: degrees(45), opacity: 0.28 });
+      }
+    }
+    if (opt.num) {
+      const font = await d.embedFont(StandardFonts.Helvetica);
+      const start2 = Math.max(1, +opt.numStart || 1), total = all.length + start2 - 1;
+      all.forEach((pg, k) => {
+        const n = k + start2;
+        const s = opt.numFmt === "slash" ? n + " / " + total : opt.numFmt === "plain" ? String(n) : "- " + n + " -";
+        const { width } = pg.getSize();
+        const size = 10.5, tw = font.widthOfTextAtSize(s, size);
+        const rot = pg.getRotation().angle || 0;
+        if (rot % 180 === 0) pg.drawText(s, { x: width / 2 - tw / 2, y: 18, size, font, color: rgb(0.25, 0.25, 0.25) });
+        else pg.drawText(s, { x: width - 18, y: pg.getSize().height / 2 - tw / 2, size, font, color: rgb(0.25, 0.25, 0.25), rotate: degrees(90) });
+      });
+    }
+    const bytes = await d.save({ useObjectStreams: true });
+    return new Blob([bytes], { type: "application/pdf" });
+  }
+  async function openPdfEditor(file) {
+    const { PDFDocument } = L();
+    let n;
+    try {
+      n = (await PDFDocument.load(await file.arrayBuffer(), { ignoreEncryption: true })).getPageCount();
+    } catch (e) {
+      toast("PDF를 열지 못했어요: " + e.message, 5e3);
+      return;
+    }
+    const pages = Array.from({ length: n }, (_, i) => ({ i, rot: 0, del: false, sel: false }));
+    const body = h(`<div class="pdfed">
+    <div class="row gap wrap pe-tools">
+      <button class="btn sm" data-all>전체 고르기</button><button class="btn sm" data-none>고르기 풀기</button>
+      <button class="btn sm" data-rotsel>↻ 고른 쪽 돌리기</button><button class="btn sm" data-delsel>🗑 고른 쪽 지우기</button>
+      <span class="muted small">쪽을 끌어서 순서를 바꿔요 · 눌러서 고르기</span>
+    </div>
+    <div class="pe-grid" data-grid></div>
+    <div class="pe-opts">
+      <label class="row gap"><input type="checkbox" data-num> 쪽번호 넣기</label>
+      <select class="inp sm" data-numfmt><option value="dash">- 1 -</option><option value="slash">1 / 10</option><option value="plain">1</option></select>
+      <label class="small">시작 <input class="inp sm" type="number" min="1" value="1" data-numstart style="width:70px"></label>
+      <label class="row gap" style="margin-left:14px">워터마크 <input class="inp sm" data-wm placeholder="예) 대외비, 검토용, 사본" style="width:200px"></label>
+    </div>
+    <p class="muted small" data-note></p>
+  </div>`);
+    const grid = $("[data-grid]", body), noteEl = $("[data-note]", body);
+    let lib = null, pdf = null;
+    try {
+      lib = await pdfjs();
+      pdf = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+    } catch (e) {
+      noteEl.textContent = "미리보기를 불러오지 못해 쪽 번호로만 보여 줍니다(편집은 그대로 됩니다).";
+    }
+    const thumbs = {};
+    async function thumb(i) {
+      if (!pdf) return null;
+      if (thumbs[i]) return thumbs[i];
+      const pg = await pdf.getPage(i + 1);
+      const vp = pg.getViewport({ scale: 1 });
+      const sc = 150 / Math.max(vp.width, vp.height);
+      const v2 = pg.getViewport({ scale: sc * (window.devicePixelRatio || 1) });
+      const cv = document.createElement("canvas");
+      cv.width = v2.width;
+      cv.height = v2.height;
+      await pg.render({ canvasContext: cv.getContext("2d"), viewport: v2 }).promise;
+      thumbs[i] = cv.toDataURL("image/jpeg", 0.8);
+      return thumbs[i];
+    }
+    let dragFrom = -1;
+    function draw() {
+      grid.innerHTML = "";
+      pages.forEach((p, k) => {
+        const c = h(`<div class="pe-card${p.sel ? " sel" : ""}${p.del ? " del" : ""}" draggable="true">
+        <div class="pe-th"><div class="pe-img" style="transform:rotate(${p.rot}deg)"><span class="pe-ph">${p.i + 1}</span></div></div>
+        <div class="pe-bar"><b>${k + 1}</b><span class="muted small">(원래 ${p.i + 1}쪽)</span><span class="sp"></span>
+        <button class="icon-btn" data-rot title="돌리기">↻</button><button class="icon-btn" data-del title="${p.del ? "되살리기" : "지우기"}">${p.del ? "↩" : "🗑"}</button></div></div>`);
+        thumb(p.i).then((u) => {
+          if (u) {
+            const im = $(".pe-img", c);
+            im.innerHTML = "";
+            const img2 = new Image();
+            img2.src = u;
+            im.appendChild(img2);
+          }
+        }).catch(() => {
+        });
+        c.onclick = (e) => {
+          if (e.target.closest("button")) return;
+          p.sel = !p.sel;
+          c.classList.toggle("sel", p.sel);
+        };
+        $("[data-rot]", c).onclick = () => {
+          p.rot = (p.rot + 90) % 360;
+          draw();
+        };
+        $("[data-del]", c).onclick = () => {
+          p.del = !p.del;
+          draw();
+        };
+        c.addEventListener("dragstart", (e) => {
+          dragFrom = k;
+          e.dataTransfer.effectAllowed = "move";
+          e.stopPropagation();
+        });
+        c.addEventListener("dragover", (e) => {
+          if (dragFrom < 0) return;
+          e.preventDefault();
+          e.stopPropagation();
+        });
+        c.addEventListener("drop", (e) => {
+          if (dragFrom < 0) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const [m] = pages.splice(dragFrom, 1);
+          pages.splice(k, 0, m);
+          dragFrom = -1;
+          draw();
+        });
+        c.addEventListener("dragend", () => {
+          dragFrom = -1;
+        });
+        grid.appendChild(c);
+      });
+    }
+    draw();
+    $("[data-all]", body).onclick = () => {
+      pages.forEach((p) => p.sel = true);
+      draw();
+    };
+    $("[data-none]", body).onclick = () => {
+      pages.forEach((p) => p.sel = false);
+      draw();
+    };
+    $("[data-rotsel]", body).onclick = () => {
+      const s = pages.filter((p) => p.sel);
+      if (!s.length) return toast("먼저 쪽을 눌러 고르세요.");
+      s.forEach((p) => p.rot = (p.rot + 90) % 360);
+      draw();
+    };
+    $("[data-delsel]", body).onclick = () => {
+      const s = pages.filter((p) => p.sel);
+      if (!s.length) return toast("먼저 쪽을 눌러 고르세요.");
+      s.forEach((p) => {
+        p.del = true;
+        p.sel = false;
+      });
+      draw();
+    };
+    const opts = () => ({ num: $("[data-num]", body).checked, numFmt: $("[data-numfmt]", body).value, numStart: $("[data-numstart]", body).value, wm: $("[data-wm]", body).value });
+    const save2 = async (onlySelected) => {
+      if (onlySelected && !pages.some((p) => p.sel && !p.del)) {
+        toast("뽑을 쪽을 먼저 눌러 고르세요.");
+        return false;
+      }
+      if (!pages.some((p) => !p.del)) {
+        toast("남은 쪽이 없어요.");
+        return false;
+      }
+      noteEl.textContent = "만드는 중…";
+      try {
+        const blob = await buildEdited(file, pages, { ...opts(), onlySelected });
+        download(blob, baseName(file.name) + (onlySelected ? "_뽑은쪽.pdf" : "_편집.pdf"));
+        noteEl.textContent = "✅ 저장했어요 (" + fmtBytes(blob.size) + ")";
+      } catch (e) {
+        noteEl.textContent = "⚠ " + e.message;
+      }
+      return false;
+    };
+    await openModal({
+      title: "🛠 PDF 쪽 편집 · " + file.name,
+      body,
+      wide: true,
+      buttons: [
+        { label: "고른 쪽만 새 PDF로", onClick: () => {
+          save2(true);
+          return false;
+        } },
+        { label: "닫기", value: null },
+        { label: "⬇ 편집한 PDF 저장", kind: "primary", onClick: () => {
+          save2(false);
+          return false;
+        } }
+      ]
+    });
+    try {
+      pdf && pdf.destroy();
+    } catch (e) {
+    }
+  }
+
   // js/filetools.js
   init_util();
 
@@ -934,19 +1341,19 @@
     x += para("");
     for (const [k, v] of head) if (String(v || "").trim()) x += para(k + "  " + v, CH.body, AL.left);
     if (head.some(([, v]) => String(v || "").trim())) x += para("");
-    const L = String(body || "").replace(/\r\n?/g, "\n").split("\n");
-    for (let i = 0; i < L.length; ) {
-      if (L[i].includes("|") && L[i].split("|").length >= 3 || /^\s*\|/.test(L[i])) {
+    const L2 = String(body || "").replace(/\r\n?/g, "\n").split("\n");
+    for (let i = 0; i < L2.length; ) {
+      if (L2[i].includes("|") && L2[i].split("|").length >= 3 || /^\s*\|/.test(L2[i])) {
         const rows = [];
-        while (i < L.length && L[i].includes("|")) {
-          const ln2 = L[i].trim().replace(/^\||\|$/g, "");
+        while (i < L2.length && L2[i].includes("|")) {
+          const ln2 = L2[i].trim().replace(/^\||\|$/g, "");
           if (!/^[\s\-:|]+$/.test(ln2)) rows.push(ln2.split("|").map((s) => s.trim()));
           i++;
         }
         if (rows.length) x += table(rows);
         continue;
       }
-      const ln = L[i];
+      const ln = L2[i];
       if (/^\s*[“"]?\s*본 공문은.*발송/.test(ln)) x += para(ln.trim(), CH.body, AL.center);
       else x += para(ln, CH.body, AL.left);
       i++;
@@ -1334,6 +1741,9 @@
     const out = [];
     if (any(["hwp", "hwpx"])) out.push({ key: "compress", icon: "🗜", label: "한글 파일 용량 줄이기", desc: (state.settings.compressTargetMB ? state.settings.compressTargetMB + "MB 이하가 될 때까지 사진을 줄입니다" : "문서 속 사진을 줄여 용량을 낮춥니다") + (any(["hwp"]) ? " (HWP는 한글 도우미 필요)" : ""), need: all(["hwp"]) });
     if (any(["hwp", "hwpx"]) || any(["img"])) out.push({ key: "pdf", icon: "📕", label: "PDF로 변환", desc: any(["hwp", "hwpx"]) ? "한글 파일 → PDF (한글 도우미 필요)" + (any(["img"]) ? ", 이미지 → PDF" : "") : "이미지를 PDF로", need: any(["hwp", "hwpx"]) });
+    if (any(["pdf"])) out.push({ key: "pdfCompress", icon: "📉", label: "PDF 용량 줄이기", desc: (state.settings.compressTargetMB || 10) + "MB 이하가 될 때까지 속 사진을 줄입니다" });
+    if (files2.length === 1 && all(["pdf"])) out.push({ key: "pdfSplit", icon: "✂️", label: "PDF 나누기", desc: "한 쪽씩, 또는 1-3, 4-6 처럼 원하는 범위로" });
+    if (files2.length === 1 && all(["pdf"])) out.push({ key: "pdfEdit", icon: "🛠", label: "PDF 쪽 편집", desc: "순서 바꾸기·돌리기·지우기·뽑기, 쪽번호·워터마크(대외비 등)" });
     if (files2.length >= 2 && all(["pdf", "img"])) out.push({ key: "mergePdf", icon: "📎", label: "PDF 하나로 합치기", desc: "PDF·이미지를 고른 순서대로 이어 붙입니다" });
     if (files2.length >= 2 && all(["hwpx"])) out.push({ key: "mergeHwpx", icon: "🧩", label: "한글(HWPX) 하나로 합치기", desc: "같은 양식 파일은 바로, 양식이 다르면 한글 도우미로 합칩니다" });
     if (files2.length >= 2 && all(["hwp", "hwpx"]) && any(["hwp"])) out.push({ key: "mergeHwp", icon: "🧩", label: "한글 파일 하나로 합치기", desc: "한글 도우미가 쪽 나눔으로 이어 붙입니다", need: true });
@@ -1505,7 +1915,7 @@
     }
     return new Blob([await out.save()], { type: "application/pdf" });
   }
-  var STEPS = [[2e3, 0.82, 60], [1600, 0.75, 40], [1400, 0.7, 30], [1200, 0.65, 20], [1e3, 0.6, 15], [850, 0.55, 10], [700, 0.5, 8]];
+  var STEPS2 = [[2e3, 0.82, 60], [1600, 0.75, 40], [1400, 0.7, 30], [1200, 0.65, 20], [1e3, 0.6, 15], [850, 0.55, 10], [700, 0.5, 8]];
   function targetBytes() {
     const mb = +state.settings.compressTargetMB || 0;
     return mb ? mb * 1e3 * 1e3 * 0.97 : 0;
@@ -1514,8 +1924,8 @@
     const base2 = { maxSide: state.settings.compressMaxSide || 1600, quality: state.settings.compressQuality || 0.75 };
     if (!target) return compressHwpx(buf, { ...base2, onProgress: (m) => note(label + " · " + m) });
     let last = null;
-    for (let i = 0; i < STEPS.length; i++) {
-      const [maxSide, quality, kb] = STEPS[i];
+    for (let i = 0; i < STEPS2.length; i++) {
+      const [maxSide, quality, kb] = STEPS2[i];
       note(label + " · " + (i + 1) + "단계(사진 " + maxSide + "px) 줄이는 중…");
       last = await compressHwpx(buf, { maxSide, quality, minBytes: kb * 1024, onProgress: (m) => note(label + " · " + (i + 1) + "단계 " + m) });
       last.step = i + 1;
@@ -1584,6 +1994,46 @@
       }
       note("완료: " + outs.length + "개");
       await outputs(outs);
+      return;
+    }
+    if (key === "pdfCompress") {
+      const outs = [], lines2 = [];
+      const mb = state.settings.compressTargetMB || 10;
+      for (const f of files2.filter((f2) => ftype(f2) === "pdf")) {
+        const r = await compressPdf(f, mb, note);
+        if (r.after >= r.before * 0.97) {
+          lines2.push("· " + f.name + ": 더 줄일 사진이 없어요 (" + fmtBytes(r.before) + ")" + (r.before <= mb * 1048576 ? " — 이미 " + mb + "MB 이하예요" : ""));
+          continue;
+        }
+        lines2.push((r.missed ? "⚠ " : "✅ ") + f.name + ": " + fmtBytes(r.before) + " → " + fmtBytes(r.after) + " (사진 " + r.changed + "장" + (r.step ? ", " + r.step + "단계·" + r.side + "px" : "") + ")" + (r.missed ? "\n   → 사진을 가장 많이 줄여도 " + mb + "MB를 넘어요. [PDF 나누기]로 둘로 나눠 보세요." : ""));
+        outs.push(r);
+      }
+      note(lines2.join("\n"));
+      if (outs.length) await outputs(outs);
+      else toast("더 줄일 사진이 없어요.");
+      return;
+    }
+    if (key === "pdfSplit") {
+      const f = files2[0];
+      let n = 0;
+      try {
+        n = await pageCount(f);
+      } catch (e) {
+        throw new Error("PDF를 열지 못했어요: " + e.message);
+      }
+      const r = await promptBox("✂️ PDF 나누기 (" + n + "쪽)", "나눌 범위 — 비우면 한 쪽씩 · 예) 1-3, 4-6, 7-", "");
+      if (r === null) {
+        note("");
+        return;
+      }
+      const outs = await splitPdf(f, r, note);
+      note("✅ " + outs.length + "개로 나눴어요" + (outs.length > 3 ? " (zip 하나로 받습니다)" : ""));
+      await outputs(outs);
+      return;
+    }
+    if (key === "pdfEdit") {
+      note("");
+      await openPdfEditor(files2[0]);
       return;
     }
     if (key === "mergePdf") {
@@ -1690,6 +2140,7 @@
         <div data-manual><p class="muted small">목표 없음일 때: 사진 긴 변 <b data-ms></b>px</p>
         <label class="lbl">사진 최대 크기</label><select class="inp" data-maxside><option>1200</option><option>1600</option><option>2000</option><option>2400</option></select>
         <label class="lbl">사진 품질</label><select class="inp" data-q><option value="0.6">보통(작게)</option><option value="0.75">좋음</option><option value="0.85">아주 좋음</option></select></div></div>
+      <div class="card"><h3>📉 PDF 용량 줄이기 · ✂️ 나누기 · 🛠 쪽 편집</h3><p class="muted small">PDF를 놓으면 고를 수 있어요. 속 사진을 줄여 목표 용량 안으로, 원하는 쪽 범위로 나누기, 순서·회전·삭제·쪽번호·워터마크(대외비 등). 모두 브라우저 안에서 처리해 파일이 밖으로 나가지 않습니다.</p></div>
       <div class="card"><h3>📕 PDF 변환</h3><p class="muted small">한글(HWP·HWPX) → PDF는 내 PC의 한글이 변환합니다(한글 도우미). 이미지 → PDF는 브라우저에서 바로 만듭니다.</p></div>
       <div class="card"><h3>🧩 파일 합치기</h3><p class="muted small">PDF·이미지 → PDF 하나. 같은 양식으로 만든 HWPX 여러 개(정산보고서 등)는 브라우저에서 바로 합치고, HWP나 양식이 다른 파일은 한글 도우미가 쪽 나눔으로 이어 붙입니다.</p></div>
     </div>
@@ -2476,6 +2927,7 @@
         const it = state[k].find((x) => x.id === id);
         if (it) {
           it.done = true;
+          it.doneAt = (/* @__PURE__ */ new Date()).toISOString();
           save("done");
         }
       }
@@ -2820,10 +3272,10 @@
     m = /(이번\s*주|금주|다음\s*주|차주|내주|담주)?\s*([월화수목금토일])\s*요일/.exec(masked);
     if (m) {
       const wk = m[1] || "", target = WD_MAP[m[2]];
-      const mon = addDays(today, -monIdx(today));
+      const mon2 = addDays(today, -monIdx(today));
       let d2;
-      if (/다음|차주|내주|담주/.test(wk)) d2 = addDays(mon, 7 + target);
-      else if (/이번|금주/.test(wk)) d2 = addDays(mon, target);
+      if (/다음|차주|내주|담주/.test(wk)) d2 = addDays(mon2, 7 + target);
+      else if (/이번|금주/.test(wk)) d2 = addDays(mon2, target);
       else d2 = addDays(today, (target - monIdx(today) + 7) % 7);
       add(d2, 58, m.index);
     }
@@ -3267,6 +3719,8 @@
   }
   function toggleDone(it, kind) {
     it.done = !it.done;
+    if (it.done) it.doneAt = (/* @__PURE__ */ new Date()).toISOString();
+    else delete it.doneAt;
     if (it.done && it.repeat && it.date) {
       const nd = nextDate(it.date, it.repeat);
       if (nd) {
@@ -4601,15 +5055,15 @@ ${MASK_NOTE}`;
     const a = prep(before), b = prep(after);
     const ka = a.map((x) => x.trim().replace(/\s+/g, " ")), kb = b.map((x) => x.trim().replace(/\s+/g, " "));
     const n = a.length, mm = b.length;
-    const L = Array.from({ length: n + 1 }, () => new Int32Array(mm + 1));
-    for (let i2 = n - 1; i2 >= 0; i2--) for (let j2 = mm - 1; j2 >= 0; j2--) L[i2][j2] = ka[i2] === kb[j2] ? L[i2 + 1][j2 + 1] + 1 : Math.max(L[i2 + 1][j2], L[i2][j2 + 1]);
+    const L2 = Array.from({ length: n + 1 }, () => new Int32Array(mm + 1));
+    for (let i2 = n - 1; i2 >= 0; i2--) for (let j2 = mm - 1; j2 >= 0; j2--) L2[i2][j2] = ka[i2] === kb[j2] ? L2[i2 + 1][j2 + 1] + 1 : Math.max(L2[i2 + 1][j2], L2[i2][j2 + 1]);
     const out = [];
     let i = 0, j = 0, rem = 0, add = 0;
     while (i < n && j < mm) {
       if (ka[i] === kb[j]) {
         i++;
         j++;
-      } else if (L[i + 1][j] >= L[i][j + 1]) {
+      } else if (L2[i + 1][j] >= L2[i][j + 1]) {
         out.push("－ " + a[i].trim());
         rem++;
         i++;
@@ -4655,14 +5109,14 @@ ${MASK_NOTE}`;
   }
   var comma = (n) => Number(n).toLocaleString("en-US");
   function annotateAmounts(text2) {
-    return String(text2 || "").split("\n").map((line) => line.includes("|") || /x|×|\*/.test(line) && /=/.test(line) ? line : line.replace(/(금)?(?<![\d,.])(\d{1,3}(?:,\d{3})+|\d{4,})\s*원(?!\s*\()/g, (m0, g, digits) => {
+    return String(text2 || "").split("\n").map((line2) => line2.includes("|") || /x|×|\*/.test(line2) && /=/.test(line2) ? line2 : line2.replace(/(금)?(?<![\d,.])(\d{1,3}(?:,\d{3})+|\d{4,})\s*원(?!\s*\()/g, (m0, g, digits) => {
       const v = parseInt(digits.replace(/,/g, ""), 10);
       return isNaN(v) ? m0 : "금" + comma(v) + "원(금" + numKorean(v) + "원)";
     })).join("\n");
   }
   var ITEM_PATTERNS = [/^\d{1,2}\.(?:\s|$)/, /^[가-하]\.(?:\s|$)/, /^\d{1,2}\)(?:\s|$)/, /^[가-하]\)(?:\s|$)/, /^\(\d{1,2}\)(?:\s|$)/, /^\([가-하]\)(?:\s|$)/, /^[①-⑳]/, /^[㉮-㉻]/];
-  function itemLevel(line) {
-    const s = String(line).trim();
+  function itemLevel(line2) {
+    const s = String(line2).trim();
     for (let i = 0; i < ITEM_PATTERNS.length; i++) if (ITEM_PATTERNS[i].test(s)) return i;
     return null;
   }
@@ -4716,21 +5170,21 @@ ${MASK_NOTE}`;
   }
   var END_RE = /[ \t]*끝\.[ \t]*$/;
   function stripEnd(t2) {
-    const L = String(t2 || "").replace(/\s+$/, "").split("\n");
-    while (L.length && !L[L.length - 1].trim()) L.pop();
-    if (L.length) {
-      L[L.length - 1] = L[L.length - 1].replace(END_RE, "");
-      if (!L[L.length - 1].trim()) L.pop();
+    const L2 = String(t2 || "").replace(/\s+$/, "").split("\n");
+    while (L2.length && !L2[L2.length - 1].trim()) L2.pop();
+    if (L2.length) {
+      L2[L2.length - 1] = L2[L2.length - 1].replace(END_RE, "");
+      if (!L2[L2.length - 1].trim()) L2.pop();
     }
-    return L.join("\n").replace(/\s+$/, "");
+    return L2.join("\n").replace(/\s+$/, "");
   }
   function ensureEnd(t2) {
     const body = stripEnd(t2);
     if (!body) return t2;
-    const L = body.split("\n");
-    if (L[L.length - 1].includes("|")) L.push("끝.");
-    else L[L.length - 1] = L[L.length - 1].replace(/\s+$/, "") + "  끝.";
-    return L.join("\n") + "\n";
+    const L2 = body.split("\n");
+    if (L2[L2.length - 1].includes("|")) L2.push("끝.");
+    else L2[L2.length - 1] = L2[L2.length - 1].replace(/\s+$/, "") + "  끝.";
+    return L2.join("\n") + "\n";
   }
   var WDS = "일월화수목금토";
   function realWd(y, m, d) {
@@ -4817,10 +5271,10 @@ ${MASK_NOTE}`;
   }
   var HEADER_LINE_RE = /^\s*[[【(]?\s*(제\s*목|수\s*신(?:\s*자)?|경\s*유|발\s*신(?:\s*명\s*의)?|시\s*행(?:\s*일\s*자)?|문\s*서\s*번\s*호)\s*[\]】)]?\s*(?:[:：]\s*|\s{2,}|\t\s*|$)(.*)$/;
   function splitHeader(text2) {
-    const L = stripMarkdown(text2).replace(/\r\n?/g, "\n").split("\n");
+    const L2 = stripMarkdown(text2).replace(/\r\n?/g, "\n").split("\n");
     let title = "", recv = "", i = 0;
-    for (; i < L.length; i++) {
-      const s = L[i].trim();
+    for (; i < L2.length; i++) {
+      const s = L2[i].trim();
       if (!s) continue;
       if (itemLevel(s) !== null) break;
       const m = HEADER_LINE_RE.exec(s);
@@ -4829,7 +5283,7 @@ ${MASK_NOTE}`;
       if (key === "제목" && !title) title = m[2].trim();
       else if (key.startsWith("수신") && !recv) recv = m[2].trim();
     }
-    let rest = L.slice(i);
+    let rest = L2.slice(i);
     if (!title && rest.length) {
       const head = rest[0].trim();
       const nxt = (rest.slice(1).find((x) => x.trim()) || "").trim();
@@ -4840,10 +5294,10 @@ ${MASK_NOTE}`;
     }
     return { title, recv, body: rest.join("\n").replace(/^\n+|\n+$/g, "") };
   }
-  function orderErrors(L) {
+  function orderErrors(L2) {
     const errs = [];
     let eh = null, en = null;
-    for (const ln of L) {
+    for (const ln of L2) {
       const s = ln.trim();
       if (/^\d{1,2}\.\s/.test(s)) {
         eh = en = null;
@@ -4876,12 +5330,12 @@ ${MASK_NOTE}`;
     const text2 = applyScope(body || "", "").replace(/\s+$/, "");
     if (!text2.trim()) return [["오류", "본문이 비어 있습니다."]];
     const issues = [];
-    const L = text2.split("\n"), nonempty = L.filter((l) => l.trim());
+    const L2 = text2.split("\n"), nonempty = L2.filter((l) => l.trim());
     const cover = kind === "cover" || kind === "edufine";
     const first = nonempty[0].trim();
-    const att = L.findIndex((l) => /^\s*붙임(\s|$)/.test(l));
-    const main2 = att >= 0 ? L.slice(0, att) : L;
-    const attach = att >= 0 ? L.slice(att).filter((l) => l.trim()) : [];
+    const att = L2.findIndex((l) => /^\s*붙임(\s|$)/.test(l));
+    const main2 = att >= 0 ? L2.slice(0, att) : L2;
+    const attach = att >= 0 ? L2.slice(att).filter((l) => l.trim()) : [];
     const mainText = main2.join("\n"), flat = mainText.replace(/\s+/g, " ");
     if (cover) {
       if (HEADER_LINE_RE.test(first) && itemLevel(first) === null) issues.push(["주의", "본문 첫 줄에 제목·수신 줄이 있습니다. 제목은 위쪽 제목 칸에 따로 적습니다."]);
@@ -4898,7 +5352,7 @@ ${MASK_NOTE}`;
     if (ord.length) issues.push(["확인", "항목 부호 순서를 확인하세요: " + ord.slice(0, 3).join(", ")]);
     const todo = (text2.match(/\[(?:확인 필요|실적 확인 필요|판독 불가)[^\]]*\]/g) || []).length;
     if (todo) issues.push(["확인", "[확인 필요] 표시가 " + todo + "곳 있습니다. 결재 전에 모두 채우세요."]);
-    const blanks = L.filter((l) => /○{2,}|20○○|○\.\s*○\.|\(○\)/.test(l)).length;
+    const blanks = L2.filter((l) => /○{2,}|20○○|○\.\s*○\.|\(○\)/.test(l)).length;
     if (blanks) issues.push(["확인", "채우지 않은 ○○ 빈칸이 " + blanks + "줄에 남아 있습니다."]);
     if (/〔(?:주민번호|휴대전화|전자우편|번호)\d+〕/.test(text2)) issues.push(["확인", "가려 둔 연락처 표시(〔번호1〕 등)가 남아 있습니다."]);
     if (/\*\*|^#{1,6}\s|```/m.test(text2)) issues.push(["주의", "마크다운 기호가 남아 있습니다. [서식 정리]를 누르세요."]);
@@ -4930,6 +5384,39 @@ ${MASK_NOTE}`;
     for (const [re, fmt2] of [[/제\s*(\d{1,3})\s*차/g, "제$차"], [/(20\d{2})\s*학년도/g, "$학년도"]]) {
       const t1 = new Set([...String(title).matchAll(re)].map((m) => m[1])), b1 = new Set([...mainText.matchAll(re)].map((m) => m[1]));
       if (t1.size && b1.size && ![...t1].some((x) => b1.has(x))) issues.push(["확인", "제목은 ‘" + [...t1].map((x) => fmt2.replace("$", x)).join(", ") + "’인데 본문은 ‘" + [...b1].map((x) => fmt2.replace("$", x)).join(", ") + "’입니다."]);
+    }
+    const hits = (re, src2 = text2) => [...new Set([...src2.matchAll(re)].map((m) => m[0].trim()))];
+    const DATE_RULES = [
+      [/(?<!\d)(?:19|20)\d{2}\.\d{1,2}\.\d{1,2}\.?/g, "연·월·일 사이를 한 칸씩 띄웁니다(2026. 12. 6.)"],
+      [/(?<!\d)(?:19|20)\d{2}\. 0\d\.|(?<!\d)(?:19|20)\d{2}\. \d{1,2}\. 0\d(?!\d)/g, "월·일 앞에 0을 쓰지 않습니다(2026. 3. 2.)"],
+      [/(?<!\d)(?:19|20)\d{2}\. \d{1,2}\. \d{1,2}(?![\d.])/g, "일 뒤에도 온점을 찍습니다(2026. 12. 6.)"],
+      [/[\d.:()가-힣]*\d[.)]?(?:[ \t]+[~∼][ \t]*|[ \t]*[~∼][ \t]+)\d[\d.: ]*/g, "기간·시간의 물결표는 앞뒤를 붙입니다(2026. 3. 2.~12. 31., 10:00~12:00)"],
+      [/(?<![가-힣\d])[천만백]원(?![가-힣])|\d\s*천원|\d\s*만원/g, "금액 단위는 띄어 씁니다(천 원, 5만 원)"],
+      [/(?<![\d:])\d:\d{2}(?!\d)/g, "시가 한 자리면 앞에 0을 씁니다(09:00)"]
+    ];
+    for (const [re, why] of DATE_RULES) {
+      const f = hits(re);
+      if (f.length) issues.push(["주의", why + ": " + f.slice(0, 3).join(", ") + (f.length > 3 ? " 외 " + (f.length - 3) + "곳" : "")]);
+    }
+    if (cover && /(?:19|20)\d{2}년\s?\d{1,2}월\s?\d{1,2}일/.test(text2)) issues.push(["주의", "‘2026년 12월 6일’ 꼴이 있습니다. 공문은 숫자와 온점(2026. 12. 6.)으로 씁니다."]);
+    if (L2.some((l) => /^\s*(첨부|별첨)\s*[:：]?/.test(l))) issues.push(["주의", "‘첨부/별첨’ 대신 ‘붙임’으로 쓰고 두 칸 띄운 뒤 이름과 수량을 적습니다(붙임  계획서 1부.)."]);
+    const PRIV = [
+      ["주민등록번호", /(?<!\d)\d{6}\s?-\s?[1-4]\d{6}(?!\d)/g],
+      ["휴대전화", /(?<!\d)01[016789][-\s.]?\d{3,4}[-\s.]?\d{4}(?!\d)/g],
+      ["전자우편", /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g],
+      ["학년·반과 이름", /\d\s?학년\s?\d{1,2}\s?반\s?(?:\d{1,2}\s?번\s?)?(?!학생|담임|교사|전체|대상|모두)[가-힣]{2,4}(?=[\s,)(]|$)/gm],
+      ["생년월일", /(?:19|20)\d{2}\.\s?\d{1,2}\.\s?\d{1,2}\.?\s?생|(?:19|20)\d{2}년\s?\d{1,2}월\s?\d{1,2}일\s?생/g],
+      ["상세 주소", /[가-힣]{1,8}(?:로|길)\s?\d{1,4}(?:-\d{1,4})?(?:번길\s?\d{1,4})?\s?,?\s?\d{1,4}\s?(?:동|호)(?![가-힣])/g]
+    ];
+    const priv = PRIV.map(([n, re]) => [n, hits(re).length]).filter((x) => x[1]);
+    if (priv.length) issues.push([priv.some((x) => x[0] === "주민등록번호") ? "오류" : "확인", "개인정보로 보이는 내용이 있습니다(" + priv.map(([n, c]) => n + " " + c + "곳").join(", ") + "). 발송·공개 문서라면 지우거나 가리세요."]);
+    for (const ln of L2) {
+      const tot = [...ln.matchAll(/(\d+)\s*명\s*(?:전원|중|가운데)|(?:응답자|대상|총|전체)\s*(\d+)\s*명/g)].map((m) => +(m[1] || m[2]));
+      if (!tot.length) continue;
+      for (const m of ln.matchAll(/(\d+)\s*명[,·\s]*\(?\s*(\d+(?:\.\d+)?)\s*%/g)) {
+        const n = +m[1], pct = +m[2], N = tot[0];
+        if (n !== N && N > 0 && Math.abs(n / N * 100 - pct) > 0.6) issues.push(["확인", `${n}명은 ${N}명의 ${(n / N * 100).toFixed(1)}%인데 ${pct}%로 적혀 있습니다: ${ln.trim().slice(0, 40)}`]);
+      }
     }
     if (!issues.length) issues.push(["양호", "자동 점검에서 걸러진 항목이 없습니다. 사실·날짜·금액은 직접 확인하세요."]);
     return issues;
@@ -5758,9 +6245,9 @@ ${MASK_NOTE}`;
     };
     const penalty = () => {
       let p = 0;
-      const runs = (line) => {
+      const runs = (line2) => {
         let s = 0, c = 0, prev = null;
-        for (const b of line) {
+        for (const b of line2) {
           if (b === prev) c++;
           else {
             if (c >= 5) s += c - 2;
@@ -5989,14 +6476,14 @@ function out(o) {
   function merge3(local, base2, remote) {
     const out = {};
     for (const k of SYNC_KEYS) {
-      const L = new Map((local[k] || []).map((x) => [x.id, x]));
+      const L2 = new Map((local[k] || []).map((x) => [x.id, x]));
       const R = new Map(((remote || {})[k] || []).map((x) => [x.id, x]));
       const B = new Map(((base2 || {})[k] || []).map((x) => [x.id, x]));
       const ids = [];
-      for (const m of [L, R]) for (const id of m.keys()) if (!ids.includes(id)) ids.push(id);
+      for (const m of [L2, R]) for (const id of m.keys()) if (!ids.includes(id)) ids.push(id);
       const res = [];
       for (const id of ids) {
-        const l = L.get(id), r = R.get(id), b = B.get(id);
+        const l = L2.get(id), r = R.get(id), b = B.get(id);
         let v;
         if (!base2) v = l || r;
         else if (same(l, b)) v = r;
@@ -6703,9 +7190,9 @@ function out(o) {
   function markFromText(c, text2) {
     const names = c.targets.map((t2) => t2.name);
     let n = 0;
-    for (const line of String(text2).split("\n")) {
-      if (!line.trim()) continue;
-      const m = matchTarget(line, names);
+    for (const line2 of String(text2).split("\n")) {
+      if (!line2.trim()) continue;
+      const m = matchTarget(line2, names);
       if (m && !c.subs[m.target]) {
         c.subs[m.target] = { at: todayStr(), how: "text", files: [] };
         n++;
@@ -6724,18 +7211,18 @@ function out(o) {
   }
   function renderCollect(el) {
     el.innerHTML = "";
-    const L = list();
-    if (cur && !L.find((c2) => c2.id === cur)) cur = null;
-    if (!cur && L.length) cur = L[0].id;
-    const c = L.find((x) => x.id === cur);
+    const L2 = list();
+    if (cur && !L2.find((c2) => c2.id === cur)) cur = null;
+    if (!cur && L2.length) cur = L2[0].id;
+    const c = L2.find((x) => x.id === cur);
     const page = h(`<div class="page collect"><div class="page-head row between wrap gap"><div><h2>📋 제출·취합 현황</h2><p class="muted">대상 명단을 넣고, 받은 파일을 끌어 놓거나 접수 목록을 붙여 넣으면 제출·미제출을 자동으로 표시합니다.</p></div>
     <button class="btn primary" data-new>＋ 새 취합</button></div>
     <div class="cl-grid"><div class="cl-side" data-side></div><div class="cl-main" data-main></div></div></div>`);
     el.appendChild(page);
     $("[data-new]", page).onclick = () => editProject(null);
     const side = $("[data-side]", page);
-    if (!L.length) side.innerHTML = '<p class="muted small">아직 취합이 없습니다.</p>';
-    for (const x of L) {
+    if (!L2.length) side.innerHTML = '<p class="muted small">아직 취합이 없습니다.</p>';
+    for (const x of L2) {
       const s2 = stat(x);
       const b = h('<button class="cl-item' + (x.id === cur ? " on" : "") + (x.done ? " done" : "") + '"><b></b><small></small><div class="progress"><i style="width:' + s2.pct + '%"></i></div></button>');
       $("b", b).textContent = x.title;
@@ -6910,6 +7397,203 @@ function out(o) {
         save("collect");
       }
     };
+  }
+
+  // js/views/report.js
+  init_util();
+  init_store();
+  var KO = "가나다라마바사아자차카타파하";
+  var mon = (d) => {
+    const x = new Date(d);
+    const k = (x.getDay() + 6) % 7;
+    x.setDate(x.getDate() - k);
+    return x;
+  };
+  function periodOf(kind, from, to) {
+    const t2 = parseDate(todayStr());
+    if (kind === "thisWeek") {
+      const a = mon(t2);
+      return [a, addDays(a, 4), "주간"];
+    }
+    if (kind === "lastWeek") {
+      const a = addDays(mon(t2), -7);
+      return [a, addDays(a, 4), "주간"];
+    }
+    if (kind === "thisMonth") return [new Date(t2.getFullYear(), t2.getMonth(), 1), new Date(t2.getFullYear(), t2.getMonth() + 1, 0), "월간"];
+    if (kind === "lastMonth") return [new Date(t2.getFullYear(), t2.getMonth() - 1, 1), new Date(t2.getFullYear(), t2.getMonth(), 0), "월간"];
+    return [parseDate(from) || t2, parseDate(to) || t2, "업무"];
+  }
+  function nextOf(kind, a, b) {
+    if (kind === "thisWeek" || kind === "lastWeek") return [addDays(a, 7), addDays(b, 7), "다음 주"];
+    if (kind === "thisMonth" || kind === "lastMonth") return [new Date(a.getFullYear(), a.getMonth() + 1, 1), new Date(a.getFullYear(), a.getMonth() + 2, 0), "다음 달"];
+    const n = Math.round((b - a) / 864e5) + 1;
+    return [addDays(b, 1), addDays(b, n), "다음 기간"];
+  }
+  var shortDate = (ds) => {
+    const d = parseDate(ds);
+    if (!d) return "";
+    return d.getMonth() + 1 + ". " + d.getDate() + ".(" + "일월화수목금토"[d.getDay()] + ")";
+  };
+  var inR = (ds, a, b) => ds && ds >= a && ds <= b;
+  var doneDay = (x) => x.doneAt ? x.doneAt.slice(0, 10) : "";
+  function collect(kind, from, to) {
+    const [A, B, label] = periodOf(kind, from, to);
+    const a = ymd(A), b = ymd(B);
+    const [NA, NB, nlabel0] = nextOf(kind, A, B);
+    const today = todayStr();
+    const na = today >= a && today <= b ? today : ymd(NA), nb = ymd(NB);
+    const nlabel = today >= a && today <= b ? "남은 일·" + nlabel0 : nlabel0;
+    const live2 = (x) => !x.hidden;
+    const did = [], plan = [], late = [];
+    for (const x of state.schedules.filter(live2)) {
+      const end = x.end_date || x.date;
+      const nowHM = (/* @__PURE__ */ new Date()).toTimeString().slice(0, 5);
+      const past = x.date < today || x.date === today && (!x.time || x.time <= nowHM);
+      if (x.date && x.date <= b && end >= a && past) did.push({ k: "일정", x, d: x.date });
+    }
+    for (const [k, arr] of [["마감", state.deadlines], ["업무", state.tasks]]) {
+      for (const x of arr.filter(live2)) {
+        if (!x.done) continue;
+        const dd = doneDay(x) || x.date;
+        if (inR(dd, a, b)) did.push({ k, x, d: dd });
+      }
+    }
+    for (const [k, arr] of [["일정", state.schedules], ["마감", state.deadlines], ["업무", state.tasks]]) {
+      for (const x of arr.filter(live2)) if (!x.done && inR(x.date, na, nb) && !did.some((q2) => q2.x === x)) plan.push({ k, x, d: x.date });
+    }
+    for (const [k, arr] of [["마감", state.deadlines], ["업무", state.tasks]]) {
+      for (const x of arr.filter(live2)) if (!x.done && x.date && x.date <= b && x.date < today) late.push({ k, x, d: x.date });
+    }
+    const byDate = (p, q2) => (p.d || "").localeCompare(q2.d || "") || (p.x.time || "").localeCompare(q2.x.time || "");
+    return { a, b, label, na, nb, nlabel, did: did.sort(byDate), plan: plan.sort(byDate), late: late.sort(byDate) };
+  }
+  function line(it, mode) {
+    const x = it.x;
+    const t2 = (x.title || "").replace(/\s+/g, " ").trim();
+    const when = shortDate(it.d) + (x.time ? " " + x.time : "");
+    const place = x.place ? ", " + x.place : "";
+    if (mode === "did") {
+      if (it.k === "일정") return t2 + "(" + when + place + ")";
+      return t2 + " — 완료(" + shortDate(it.d) + ")";
+    }
+    if (mode === "plan") return t2 + "(" + (it.k === "마감" ? when + " 마감" : when + place) + ")";
+    return t2 + "(" + shortDate(it.d) + (it.k === "마감" ? " 마감" : "") + ", 미완료)";
+  }
+  function buildText(r, opt) {
+    const s = state.settings;
+    const who = [s.userDept, s.userName].filter((v) => v && String(v).trim()).join(" ");
+    const title = r.label + " 업무 보고 (" + shortDate(r.a) + "~" + shortDate(r.b) + ")";
+    const out = [title];
+    if (who.trim()) out.push("                                        " + who.trim());
+    let n = 0;
+    const sec = (name, arr, mode) => {
+      n++;
+      out.push(n + ". " + name);
+      if (!arr.length) {
+        out.push("  가. 해당 없음");
+        return;
+      }
+      arr.forEach((it, i) => out.push("  " + (KO[i] || "·") + ". " + line(it, mode)));
+    };
+    sec("추진 실적", r.did, "did");
+    if (opt.plan) sec(r.nlabel + " 계획", r.plan, "plan");
+    if (opt.late && r.late.length) sec("미완료·지연", r.late, "late");
+    if (opt.etc && opt.etc.trim()) {
+      n++;
+      out.push(n + ". 기타");
+      opt.etc.trim().split("\n").filter(Boolean).forEach((l, i) => out.push("  " + (KO[i] || "·") + ". " + l.trim()));
+    }
+    return { title, text: out.join("\n") };
+  }
+  var AI_SYS2 = '너는 한국 교육청·학교 행정 업무 보고서를 다듬는 도우미다. 받은 보고 초안의 사실(날짜·시간·장소·이름·숫자)은 바꾸거나 지어내지 말고, 개조식(1. 가. 1) 가)) 문체로 짧고 명확하게 다듬는다. 비슷한 항목은 묶고, 각 줄은 "~ 개최", "~ 제출", "~ 추진" 같은 명사형으로 끝낸다. 제목 줄과 작성자 줄은 그대로 둔다. 결과 본문만 출력한다.';
+  function renderReport(el) {
+    el.innerHTML = "";
+    const page = h(`<div class="page report"><div class="page-head"><h2>🧾 업무 보고</h2>
+    <p class="muted">끝낸 일·열린 일정·다음 할 일을 모아 주간·월간 보고 문구를 만들어요. 고친 뒤 복사하거나 한글로 저장하세요.</p></div>
+    <div class="card"><div class="row gap wrap">
+      <div class="seg" data-kind>${[["thisWeek", "이번 주"], ["lastWeek", "지난주"], ["thisMonth", "이번 달"], ["lastMonth", "지난달"], ["custom", "직접"]].map(([k, l]) => `<button class="btn sm" data-k="${k}">${l}</button>`).join("")}</div>
+      <span data-range hidden><input type="date" class="inp sm" data-from> ~ <input type="date" class="inp sm" data-to></span>
+      <label class="row gap small"><input type="checkbox" data-plan checked> 다음 기간 계획</label>
+      <label class="row gap small"><input type="checkbox" data-late checked> 미완료·지연</label>
+    </div>
+    <div class="rp-stat muted small" data-rstat></div>
+    <details><summary class="small">기타 사항 더 적기</summary><textarea class="inp" rows="3" data-etc placeholder="한 줄에 하나씩 (예: 2027 본예산 학교체육팀 사업계획서 검토 중)"></textarea></details></div>
+    <div class="card"><textarea class="inp rp-out" rows="18" data-out spellcheck="false"></textarea>
+      <div class="row gap wrap" style="margin-top:10px">
+        <button class="btn primary" data-copy>📋 복사</button><button class="btn" data-hwpx>⬇ 한글(HWPX)로 저장</button>
+        <button class="btn" data-ai>✨ AI로 다듬기</button><button class="btn ghost" data-req>요청문 복사</button>
+        ${AI_SITES.map((s) => `<a class="btn ghost sm" target="_blank" rel="noopener" href="${s.url}">${esc(s.name)}</a>`).join("")}
+        <span class="grow"></span><button class="btn ghost sm" data-reset>다시 만들기</button>
+      </div><p class="muted small" data-note></p></div></div>`);
+    el.appendChild(page);
+    let kind = "thisWeek", cur2 = null;
+    const out = $("[data-out]", page), note = $("[data-note]", page);
+    try {
+      const p = JSON.parse(localStorage.getItem("ad_report_opt") || "{}");
+      if (p.kind) kind = p.kind;
+    } catch (e) {
+    }
+    const t2 = todayStr();
+    $("[data-from]", page).value = ymd(addDays(parseDate(t2), -6));
+    $("[data-to]", page).value = t2;
+    const opt = () => ({ plan: $("[data-plan]", page).checked, late: $("[data-late]", page).checked, etc: $("[data-etc]", page).value });
+    function make() {
+      $$("[data-k]", page).forEach((b) => b.classList.toggle("primary", b.dataset.k === kind));
+      $("[data-range]", page).hidden = kind !== "custom";
+      const r = collect(kind, $("[data-from]", page).value, $("[data-to]", page).value);
+      cur2 = buildText(r, opt());
+      out.value = cur2.text;
+      $("[data-rstat]", page).textContent = `기간 ${shortDate(r.a)} ~ ${shortDate(r.b)} · 실적 ${r.did.length}건 · ${r.nlabel} 계획 ${r.plan.length}건 · 미완료 ${r.late.length}건` + (r.did.length ? "" : " — 끝낸 일에 ✓를 해 두면 실적에 들어가요");
+      try {
+        localStorage.setItem("ad_report_opt", JSON.stringify({ kind }));
+      } catch (e) {
+      }
+    }
+    $$("[data-k]", page).forEach((b) => b.onclick = () => {
+      kind = b.dataset.k;
+      make();
+    });
+    ["[data-from]", "[data-to]", "[data-plan]", "[data-late]"].forEach((s) => $(s, page).onchange = make);
+    $("[data-etc]", page).onchange = make;
+    $("[data-reset]", page).onclick = make;
+    $("[data-copy]", page).onclick = async () => {
+      await copyText(out.value);
+      toast("복사했어요.");
+    };
+    $("[data-hwpx]", page).onclick = async () => {
+      const lines2 = out.value.split("\n");
+      const title = (lines2[0] || "업무 보고").trim();
+      const blob = await buildDocHwpx(title, lines2.slice(1).join("\n").replace(/^\s+$/m, ""));
+      download(blob, title.replace(/[\\/:*?"<>|]/g, "").slice(0, 60) + ".hwpx");
+    };
+    const req = () => AI_SYS2 + "\n\n[보고 초안]\n" + out.value;
+    $("[data-req]", page).onclick = async () => {
+      await copyText(req());
+      toast("요청문을 복사했어요. AI 사이트에 붙여 넣으세요.", 4e3);
+    };
+    $("[data-ai]", page).onclick = async () => {
+      if (!state.settings.geminiKey) {
+        await copyText(req());
+        toast("Gemini 키가 없어 요청문을 복사했어요. 아래 AI 사이트에 붙여 넣으세요.", 5e3);
+        return;
+      }
+      const btn = $("[data-ai]", page);
+      btn.disabled = true;
+      note.textContent = "✨ 다듬는 중…";
+      try {
+        const table2 = {};
+        const r = await generate({ system: AI_SYS2, contents: [{ role: "user", parts: [{ text: maskKeep(out.value, table2) }] }], temperature: 0.3, timeoutMs: 6e4, onNote: (m) => note.textContent = m });
+        const txt = unmask(r.text || "", table2).trim();
+        if (txt) {
+          out.value = txt;
+          note.textContent = "✅ 다듬었어요. 날짜·이름이 맞는지 한 번 확인하세요.";
+        } else note.textContent = "⚠ 빈 답이 왔어요.";
+      } catch (e) {
+        note.textContent = "⚠ " + e.message + " — [요청문 복사]로 AI 사이트에서 해도 돼요.";
+      }
+      btn.disabled = false;
+    };
+    make();
   }
 
   // js/views/dates.js
@@ -7281,6 +7965,7 @@ function out(o) {
     memo: { label: "메모", icon: "📝", group: "업무", render: renderMemo },
     collect: { label: "제출·취합 현황", icon: "📋", group: "업무", render: renderCollect, badge: () => (state.collects || []).filter((c) => !c.done && c.due && c.due <= todayStr() && c.targets.some((t2) => !c.subs[t2.name])).length },
     dates: { label: "기한 계산", icon: "🗓", group: "업무", render: renderDates, sticky: true },
+    report: { label: "업무 보고", icon: "🧾", group: "업무", render: renderReport, sticky: true },
     gongmun: { label: "공문 작업실", icon: "📄", group: "문서", render: renderGongmun, sticky: true },
     files: { label: "파일 도구", icon: "🧰", group: "문서", render: renderFileTools, sticky: true },
     qr: { label: "QR 만들기", icon: "🔳", group: "문서", render: renderQR, sticky: true },
