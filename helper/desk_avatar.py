@@ -921,15 +921,149 @@ class Avatar:
         self.say("AD에서 할 일을 골라 주세요.", 4, "ok")
         bring_ad(self.url(), self.st.get("browser") or "chrome")
 
+    # ---------- 무지개 메뉴(머리 위 둥근 단추들)
+    RAINBOW = ["#ff6b6b", "#ff922b", "#f59f00", "#40c057", "#339af0", "#845ef7", "#e64980"]
+
+    def _circle_img(self, d, color, hover=False):
+        """가장자리가 매끈한 동그란 단추 그림(투명 창용)."""
+        Image = self.Image
+        from PIL import ImageDraw
+        k = 4
+        big = Image.new("RGBA", (d * k, d * k), (0, 0, 0, 0))
+        dr = ImageDraw.Draw(big)
+        fill = mix(color, "#ffffff", 0.18) if hover else color
+        dr.ellipse((0, 0, d * k - 1, d * k - 1), fill="#ffffff")                 # 흰 테두리
+        ring = int(d * k * (0.07 if hover else 0.05))
+        dr.ellipse((ring, ring, d * k - 1 - ring, d * k - 1 - ring), fill=fill)
+        im = big.resize((d, d), Image.LANCZOS)
+        edge = Image.new("RGBA", im.size, tuple(int(mix(color, "#000000", 0.25)[i:i + 2], 16) for i in (1, 3, 5)) + (255,))
+        comp = Image.alpha_composite(edge, im).convert("RGB")
+        out = Image.new("RGB", im.size, KEY_RGB)
+        out.paste(comp, (0, 0), im.getchannel("A").point(lambda a: 255 if a >= 110 else 0))
+        return self.ImageTk.PhotoImage(out)
+
+    def arc_menu(self, paths, acts):
+        """파일을 놓으면 비서 머리 위에 무지개처럼 둥근 단추들이 펼쳐집니다."""
+        import math
+        tk = self.tk
+        th = self.theme()
+        tmb = self.st.get("compressMB") or 10
+        icons = {"compress": "🗜", "pdf": "📕", "merge_hwp": "🧩", "merge_pdf": "📚"}
+        names = {"compress": "용량 줄이기", "pdf": "PDF로", "merge_hwp": "한글 합치기", "merge_pdf": "PDF 합치기"}
+        items = [(icons.get(k, "•"), names.get(k, lab), ("%sMB 이하" % tmb) if k == "compress" else "", (lambda k=k: self.start_job(k, paths))) for k, lab in acts]
+        items.append(("🖥", "AD 열기", "", lambda: self.send_to_web(paths)))
+        n = len(items)
+        # 무지개 모양: 단추 수에 맞춰 벌어지는 각도, 이웃 단추가 겹치지 않는 반지름
+        D = self.px(78)
+        span = math.radians(140 if n <= 3 else 170 if n == 4 else 200)
+        start = math.pi + (math.pi - span) / 2
+        step = span / (n - 1) if n > 1 else 0
+        R = max(self.px(108), (D + self.px(12)) / (2 * math.sin(step / 2)) if n > 1 else 0)
+        Rx, Ry = R * 1.12, R * 0.92
+        W = int(2 * Rx + D + self.px(40))
+        top = Ry + D / 2 + self.px(44)
+        low = max(0.0, -Ry * math.sin(start)) + D / 2 + self.px(30)
+        H = int(top + low)
+        cx, cy = W // 2, int(top)
+        pos = [(cx + Rx * math.cos(start + i * step), cy + Ry * math.sin(start + i * step)) for i in range(n)] if n > 1 else [(cx, cy - Ry)]
+        win = tk.Toplevel(self.root)
+        win.overrideredirect(True)
+        win.attributes("-topmost", True)
+        win.configure(bg=KEY)
+        try:
+            win.attributes("-transparentcolor", KEY)
+        except Exception:
+            pass
+        cv = tk.Canvas(win, width=W, height=H, bg=KEY, highlightthickness=0, bd=0)
+        cv.pack()
+        self._arc_imgs = []
+        # 제목 알약(맨 위 단추 바로 위)
+        first = os.path.basename(paths[0])
+        title = (first if len(first) <= 22 else first[:20] + "…") + (" 외 %d개" % (len(paths) - 1) if len(paths) > 1 else "")
+        ty = int(cy - Ry - D / 2 - self.px(22))
+        tid = cv.create_text(cx - self.px(10), ty, text=title + "  ·  무엇을 할까요?", font=(FONT, 10, "bold"), fill=th["fg"])
+        x1, y1, x2, y2 = cv.bbox(tid)
+        round_rect(cv, x1 - self.px(14), y1 - self.px(6), x2 + self.px(34), y2 + self.px(6), self.px(14), fill=th["card"], outline=th["border"])
+        cv.tag_raise(tid)
+        xid = cv.create_text(x2 + self.px(20), (y1 + y2) // 2, text="✕", font=(FONT, 11, "bold"), fill=th["sub"])
+        cv.tag_bind(xid, "<Button-1>", lambda e: self.hide_bubble())
+        # 단추들(빨주노초파남보 순서)
+        targets = []
+        for i, ((ic, lab, sub, fn), (tx, ty_)) in enumerate(zip(items, pos)):
+            col = self.RAINBOW[round(i * (len(self.RAINBOW) - 1) / max(n - 1, 1))]
+            norm, hov = self._circle_img(D, col), self._circle_img(D, col, True)
+            self._arc_imgs += [norm, hov]
+            tag = "b%d" % i
+            img = cv.create_image(cx, cy, image=norm, tags=(tag,))
+            cv.create_text(cx, cy - self.px(12), text=ic, font=("Segoe UI Emoji", 16), fill="#ffffff", tags=(tag,))
+            cv.create_text(cx, cy + self.px(13), text=lab, font=(FONT, 9, "bold"), fill="#ffffff", tags=(tag,))
+            if sub:
+                lt = cv.create_text(cx, cy + D // 2 + self.px(14), text=sub, font=(FONT, 9), fill=th["fg"], tags=(tag,))
+                lx1, ly1, lx2, ly2 = cv.bbox(lt)
+                round_rect(cv, lx1 - self.px(7), ly1 - self.px(2), lx2 + self.px(7), ly2 + self.px(2), self.px(8), fill=th["card"], outline=col, tags=(tag,))
+                cv.tag_raise(lt)
+            targets.append((tag, img, tx, ty_))
+
+            def enter(e, im=img, h=hov):
+                cv.itemconfigure(im, image=h)
+                cv.configure(cursor="hand2")
+
+            def leave(e, im=img, nm=norm):
+                cv.itemconfigure(im, image=nm)
+                cv.configure(cursor="")
+
+            def click(e, f=fn):
+                self.hide_bubble()
+                f()
+            cv.tag_bind(tag, "<Enter>", enter)
+            cv.tag_bind(tag, "<Leave>", leave)
+            cv.tag_bind(tag, "<Button-1>", click)
+        # 자리: 둥근 단추 가운데가 비서 머리 위에 오게, 모니터 안으로
+        l, t, rr, b = self.area()
+        ax, ay = self.root.winfo_x(), self.root.winfo_y()
+        x = ax + self.W // 2 - cx
+        y = ay + self.px(60) - cy          # 무지개 가운데 = 비서 얼굴 높이
+        x = max(l + 4, min(x, rr - W - 4))
+        y = max(t + 4, min(y, b - H - 4))
+        win.geometry("+%d+%d" % (x, y))
+        win.bind("<Escape>", lambda e: self.hide_bubble())
+        self.bubble = win
+        # 펼쳐지는 움직임
+        steps = 7
+
+        def anim(k=1):
+            if self.bubble is not win:
+                return
+            f = 1 - (1 - k / steps) ** 3
+            for tag, img, tx, ty in targets:
+                c = cv.coords(img)
+                if c:
+                    nx, ny = cx + (tx - cx) * f, cy + (ty - cy) * f
+                    cv.move(tag, nx - c[0], ny - c[1])
+            if k < steps:
+                win.after(22, lambda: anim(k + 1))
+        anim()
+        win.after(45000, lambda: (self.bubble is win) and self.hide_bubble())
+        self.set_expr("ok", 3)
+
     def drop_menu(self, paths):
         if self.busy:
             self.say("지금 다른 파일을 처리하고 있어요.\n끝나면 다시 놓아 주세요.", 5, "think")
             return
-        tk = self.tk
         self.close_panel()
         self.hide_bubble()
-        th = self.theme()
         acts = desk_tools.actions_for(paths) if desk_tools else []
+        try:
+            self.arc_menu(paths, acts)
+            return
+        except Exception as e:
+            _log("무지개 메뉴 실패, 보통 메뉴로: %s" % e)
+            self.hide_bubble()
+        self.list_menu(paths, acts)
+
+    def list_menu(self, paths, acts):
+        tk = self.tk
+        th = self.theme()
         tmb = self.st.get("compressMB") or 10
 
         def build(f):
