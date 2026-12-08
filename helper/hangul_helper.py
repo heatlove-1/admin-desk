@@ -29,7 +29,7 @@ import urllib.parse
 import uuid
 from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 
-VERSION = "1.6"
+VERSION = "1.7"
 PORT = 8765
 ALLOWED_ORIGINS = [
     "https://heatlove-1.github.io",
@@ -632,6 +632,22 @@ def update_loop():
         time.sleep(6 * 3600)
 
 
+def kill_others():
+    """다른 AD 도우미(예전 버전·반쯤 꺼진 것)가 남아 있으면 모두 끕니다. 비서가 둘 뜨는 일을 막습니다."""
+    if not FROZEN or os.name != "nt":
+        return
+    try:
+        import subprocess
+        name = os.path.basename(sys.executable)
+        cmd = ["taskkill", "/F", "/IM", name, "/FI", "PID ne %d" % os.getpid(), "/FI", "PID ne %d" % os.getppid()]
+        r = subprocess.run(cmd, capture_output=True, creationflags=0x08000000, timeout=10)   # 창 없이
+        out = (r.stdout or b"").decode("mbcs", "ignore").strip()
+        if out:
+            log("다른 도우미 정리: " + out[:200])
+    except Exception as e:
+        log("다른 도우미 정리 실패: %s" % e)
+
+
 def _local_get(path):
     try:
         import urllib.request
@@ -664,7 +680,8 @@ def main():
             time.sleep(0.25)
             if not _local_get("/ping"):
                 break
-    for attempt in range(20):
+    kill_others()
+    for attempt in range(60):          # 포트가 풀릴 때까지 최대 30초
         try:
             srv = LocalServer(("127.0.0.1", PORT), Handler)   # 내 PC 안에서만 받습니다
             break
@@ -723,6 +740,14 @@ def main():
                 log("바탕화면 비서를 띄우지 못했습니다: %s\n%s" % (e, traceback.format_exc()))
                 if BRIDGE:
                     BRIDGE.running = False
+                # 업데이트 직후처럼 환경이 꼬여 못 띄운 경우: 깨끗하게 한 번 다시 켬
+                if FROZEN and "--retry" not in sys.argv:
+                    log("깨끗한 환경으로 한 번 다시 켭니다.")
+                    try:
+                        srv.server_close()
+                    except Exception:
+                        pass
+                    restart_self(INSTALLED or sys.executable, ["--quiet", "--retry"])
         while th.is_alive():
             th.join(1)
     except KeyboardInterrupt:
