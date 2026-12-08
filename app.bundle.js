@@ -347,7 +347,7 @@
         sub: "Admin Desk",
         tagline: "교육행정 업무 데스크 · 행정직·관리직용",
         version: "1.0",
-        build: "1208.1502",
+        build: "1208.1505",
         // 묶을 때 날짜·시각이 들어갑니다(새 버전이 적용됐는지 확인용)
         credit: "Made by SmartVibe",
         maker: "SmartVibe",
@@ -1183,6 +1183,10 @@
     } catch (e) {
       info = null;
     }
+    if (info) try {
+      localStorage.setItem("ad_helper_seen", "1");
+    } catch (e) {
+    }
     cache = { at: Date.now(), info };
     return info;
   }
@@ -1286,6 +1290,30 @@
     } catch (e) {
     }
   }
+  function helperSeen() {
+    try {
+      return localStorage.getItem("ad_helper_seen") === "1";
+    } catch (e) {
+      return false;
+    }
+  }
+  function wake() {
+    const f = document.createElement("iframe");
+    f.style.display = "none";
+    f.src = "adhelper://wake";
+    document.body.appendChild(f);
+    setTimeout(() => f.remove(), 3e3);
+  }
+  async function wakeAndWait(sec = 15, onNote) {
+    wake();
+    for (let i = 0; i < sec * 2; i++) {
+      await new Promise((r) => setTimeout(r, 500));
+      if (onNote && i % 4 === 0) onNote("도우미를 깨우는 중… (브라우저가 열지 물으면 [항상 허용] → [열기])");
+      const a = await ping(true);
+      if (a) return a;
+    }
+    return null;
+  }
 
   // js/filetools.js
   init_store();
@@ -1356,7 +1384,7 @@
   async function openFileActions(inFiles, preset = "") {
     const files2 = inFiles.slice();
     if (!files2.length) return;
-    const info = await pingSure();
+    let info = await pingSure();
     const body = h('<div class="fa"></div>');
     body.appendChild(h('<p class="muted small">파일 ' + files2.length + "개 · 합칠 때는 아래 순서대로 이어 붙입니다.</p>"));
     const list2 = fileListEl(files2, files2.length > 1);
@@ -1377,11 +1405,30 @@
     const acts = h('<div class="actgrid"></div>');
     for (const a of actionsFor(files2)) {
       const disabled = a.need && !info;
-      const b = h('<button class="act' + (disabled ? " dim" : "") + '"><span class="ai">' + a.icon + "</span><b>" + esc(a.label) + "</b><small>" + esc(a.desc) + (disabled ? " — 도우미가 꺼져 있음" : "") + "</small></button>");
+      const b = h('<button class="act' + (disabled ? " dim" : "") + '"><span class="ai">' + a.icon + "</span><b>" + esc(a.label) + "</b><small>" + esc(a.desc) + (disabled ? helperSeen() ? " — 누르면 도우미를 깨워요" : " — 도우미가 꺼져 있음" : "") + "</small></button>");
       b.onclick = async () => {
-        if (disabled) {
-          showHelperHelp();
-          return;
+        if (disabled && !info) {
+          if (!helperSeen()) {
+            showHelperHelp();
+            return;
+          }
+          acts.querySelectorAll("button").forEach((x) => x.disabled = true);
+          const ok = await wakeAndWait(15, (m) => {
+            prog.textContent = m;
+          });
+          acts.querySelectorAll("button").forEach((x) => x.disabled = false);
+          if (!ok) {
+            prog.textContent = "";
+            toast("도우미가 깨어나지 않았어요. 바탕화면의 AD-Hangul-Helper를 한 번 실행해 주세요.", 6e3);
+            return;
+          }
+          info = ok;
+          acts.querySelectorAll(".act.dim").forEach((x) => {
+            x.classList.remove("dim");
+            const sm = x.querySelector("small");
+            if (sm) sm.textContent = sm.textContent.replace(" — 도우미가 꺼져 있음", "");
+          });
+          stat2.innerHTML = "🟢 한글 도우미 연결됨";
         }
         acts.querySelectorAll("button").forEach((x) => x.disabled = true);
         try {
@@ -1400,7 +1447,8 @@
     body.appendChild(acts);
     const prog = h('<div class="prog muted"></div>');
     body.appendChild(prog);
-    body.appendChild(h('<p class="muted small">' + (info ? "🟢 한글 도우미 연결됨" : '⚪ 한글 도우미 꺼짐 — HWP 처리·PDF 변환은 도우미가 필요합니다. <a href="' + HELPER_EXE_URL + '">⬇ 도우미 받기</a> · <a href="#" data-help>켜는 방법</a>') + "</p>"));
+    const stat2 = h('<p class="muted small">' + (info ? "🟢 한글 도우미 연결됨" : helperSeen() ? "⚪ 도우미가 잠들어 있어요 — 위 작업을 누르면 깨워서 바로 처리해요." : '⚪ 한글 도우미 꺼짐 — HWP 처리·PDF 변환은 도우미가 필요합니다. <a href="' + HELPER_EXE_URL + '">⬇ 도우미 받기</a> · <a href="#" data-help>켜는 방법</a>') + "</p>");
+    body.appendChild(stat2);
     const help = $("[data-help]", body);
     if (help) help.onclick = (e) => {
       e.preventDefault();
@@ -7554,14 +7602,14 @@ function out(o) {
     console.error(e);
     document.body.appendChild(h('<pre class="fatal"></pre>')).textContent = "시작하지 못했습니다: " + e.message;
   });
-  var helperSeen = false;
+  var helperSeen2 = false;
   try {
-    helperSeen = localStorage.getItem("ad_helper_seen") === "1";
+    helperSeen2 = localStorage.getItem("ad_helper_seen") === "1";
   } catch (e) {
   }
   onNative((v) => {
     if (v) {
-      helperSeen = true;
+      helperSeen2 = true;
       try {
         localStorage.setItem("ad_helper_seen", "1");
       } catch (e) {
@@ -7578,12 +7626,12 @@ function out(o) {
   async function offerDesktopAvatar() {
     if (await recheckNative()) return toast("비서가 이미 바탕화면에 있어요 😊");
     const body = h(`<div class="pop-guide">
-    <div data-wake ${helperSeen ? "" : "hidden"}>
+    <div data-wake ${helperSeen2 ? "" : "hidden"}>
       <p class="pg-wait">⏳ 비서를 깨우는 중…</p>
       <p class="muted small">브라우저가 <b>"AD-Hangul-Helper을(를) 여시겠습니까?"</b>라고 물으면 <b>[항상 허용]</b>에 체크하고 <b>[열기]</b>를 눌러 주세요. 다음부터는 묻지 않아요.</p>
       <p class="small">안 나오면 → <button class="btn xs" data-again>다시 깨우기</button> 또는 아래 [⬇ 받기]로 새로 받아 주세요.</p>
     </div>
-    <div data-first ${helperSeen ? "hidden" : ""}>
+    <div data-first ${helperSeen2 ? "hidden" : ""}>
       <div class="pg-step"><b>1</b><div>아래 <b>[⬇ 받기]</b>를 눌러요.</div></div>
       <div class="pg-step"><b>2</b><div>받은 파일을 <b>열어요</b>.<small>파란 창이 뜨면 <b>[추가 정보] → [실행]</b></small></div></div>
       <div class="pg-step"><b>3</b><div>끝! 비서가 바탕화면으로 나와요.<small>컴퓨터를 켤 때마다 같이 켜지고, 업데이트도 알아서 해요. 다시 받을 일은 없어요.</small></div></div>
@@ -7593,16 +7641,16 @@ function out(o) {
   </div>`);
     let timer2 = null;
     const v = await openModal({
-      title: helperSeen ? "📌 비서 깨우기" : "📌 비서를 바탕화면에 꺼내기",
+      title: helperSeen2 ? "📌 비서 깨우기" : "📌 비서를 바탕화면에 꺼내기",
       body,
-      buttons: [{ label: "닫기", value: null }, { label: "⬇ 받기", kind: helperSeen ? "" : "primary", onClick: () => {
+      buttons: [{ label: "닫기", value: null }, { label: "⬇ 받기", kind: helperSeen2 ? "" : "primary", onClick: () => {
         location.href = HELPER_EXE_URL;
         const w = $("[data-wait]", body);
         if (w) w.hidden = false;
         return false;
       } }],
       onOpen: (b, close) => {
-        if (helperSeen) wakeHelper();
+        if (helperSeen2) wakeHelper();
         const again = $("[data-again]", b);
         if (again) again.onclick = wakeHelper;
         const tr = $("[data-try]", b);
