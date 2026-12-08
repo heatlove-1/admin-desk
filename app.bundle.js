@@ -347,7 +347,7 @@
         sub: "Admin Desk",
         tagline: "교육행정 업무 데스크 · 행정직·관리직용",
         version: "1.0",
-        build: "1208.1505",
+        build: "1208.1515",
         // 묶을 때 날짜·시각이 들어갑니다(새 버전이 적용됐는지 확인용)
         credit: "Made by SmartVibe",
         maker: "SmartVibe",
@@ -2437,7 +2437,7 @@
     const t2 = todayStr();
     const overdue = state.deadlines.concat(state.tasks).filter((x) => !x.done && !x.hidden && x.date && x.date < t2);
     panel = h(`<div class="av-panel">
-    <div class="av-head"><img src="${src("wave")}" alt=""><div><b>${esc(avatarName())}</b><small>${esc(call())}의 오늘</small></div><button class="btn sm ghost av-pin" data-pin title="${pipWin ? "바탕화면 창을 닫고 앱 안으로 돌아가기" : "브라우저를 내려도 바탕화면 맨 위에 비서가 떠 있어요"}">${pipWin ? "📥 앱 안으로" : "📌 바탕화면에 띄우기"}</button><button class="icon-btn" data-x>✕</button></div>
+    <div class="av-head"><img src="${src("wave")}" alt=""><div><b>${esc(avatarName())}</b><small>${esc(call())}의 오늘</small></div><button class="btn sm ghost av-pin" data-pin title="${pipWin ? "바탕화면 창을 닫고 앱 안으로 돌아가기" : "브라우저를 닫아도 바탕화면에 비서가 떠 있어요"}">${pipWin ? "📥 앱 안으로" : "📌 바탕화면으로"}</button><button class="icon-btn" data-x>✕</button></div>
     <div class="av-body">
       <div class="av-sum">${[["일정", c.todaySc.length, "📅"], ["마감", c.todayDl.length, "⏰"], ["3일 안", c.soon.length, "⌛"], ["할 일", c.tasks.length, "☑"], ["지남", overdue.length, "⚠"]].map(([l, n, i]) => '<span class="' + (l === "지남" && n ? "warn" : n ? "" : "zero") + '">' + i + " " + l + " <b>" + n + "</b></span>").join("")}</div>
       ${group("지남", "⚠", "기한 지남", overdue, 5)}
@@ -2466,13 +2466,9 @@
     }
     $("[data-x]", panel).onclick = closePanel;
     $("[data-pin]", panel).onclick = () => {
-      if (pipWin) {
-        closePanel();
-        pipWin.close();
-      } else {
-        closePanel();
-        popOut();
-      }
+      closePanel();
+      if (pipWin) pipWin.close();
+      else window.dispatchEvent(new CustomEvent("desk:popav"));
     };
     panel.querySelectorAll("[data-done]").forEach((b) => b.onclick = () => {
       const id = b.closest("[data-id]").dataset.id;
@@ -2640,7 +2636,7 @@
     lastDoc = document;
   }, true);
   function armAutoPop() {
-    if (!state.settings.avatarPip || !pipSupported() || document.body.classList.contains("phone")) return;
+    return;
     const go2 = (e) => {
       if (pipWin || !state.settings.avatarPip || nativeOn() || document.body.classList.contains("landing-on")) return;
       if (e.target.closest && e.target.closest("[data-pin],[data-popav]")) return;
@@ -7623,6 +7619,7 @@ function out(o) {
     document.body.appendChild(f);
     setTimeout(() => f.remove(), 3e3);
   }
+  window.addEventListener("desk:popav", () => offerDesktopAvatar());
   async function offerDesktopAvatar() {
     if (await recheckNative()) return toast("비서가 이미 바탕화면에 있어요 😊");
     const body = h(`<div class="pop-guide">
