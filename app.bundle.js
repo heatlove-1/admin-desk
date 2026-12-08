@@ -347,7 +347,7 @@
         sub: "Admin Desk",
         tagline: "교육행정 업무 데스크 · 행정직·관리직용",
         version: "1.0",
-        build: "1208.0031",
+        build: "1208.0915",
         // 묶을 때 날짜·시각이 들어갑니다(새 버전이 적용됐는지 확인용)
         credit: "Made by SmartVibe",
         maker: "SmartVibe",
@@ -2019,6 +2019,7 @@
       name: (s.avatarName || "").trim() || (s.avatarChar === "f" ? "비비" : "바이브"),
       call: n ? n + " " + (s.userCall || "선생님") : s.userCall || "선생님",
       appUrl: location.origin + location.pathname,
+      compressMB: state.settings.compressTargetMB || 10,
       browser: /Whale\//.test(navigator.userAgent) ? "whale" : /Edg\//.test(navigator.userAgent) ? "edge" : "chrome",
       theme: Object.fromEntries(["bg", "card", "fg", "sub", "accent", "border", "danger", "ok", "warn"].map((k) => [k, css(k)])),
       items
