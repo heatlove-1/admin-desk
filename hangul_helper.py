@@ -24,11 +24,12 @@ import tempfile
 import threading
 import time
 import traceback
+import queue
 import urllib.parse
 import uuid
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 
-VERSION = "1.3"
+VERSION = "1.8"
 PORT = 8765
 ALLOWED_ORIGINS = [
     "https://heatlove-1.github.io",
@@ -126,6 +127,22 @@ def autostart_set(on):
                 winreg.DeleteValue(k, RUN_NAME)
             except FileNotFoundError:
                 pass
+
+
+def register_protocol():
+    """AD 화면의 [바탕화면에 꺼내기]로 꺼진 도우미를 다시 켤 수 있게 adhelper:// 주소를 등록합니다(이 사용자만)."""
+    if not FROZEN or os.name != "nt":
+        return
+    try:
+        import winreg
+        exe = INSTALLED or sys.executable
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\adhelper") as k:
+            winreg.SetValueEx(k, None, 0, winreg.REG_SZ, "URL:AD 도우미")
+            winreg.SetValueEx(k, "URL Protocol", 0, winreg.REG_SZ, "")
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\adhelper\shell\open\command") as k:
+            winreg.SetValueEx(k, None, 0, winreg.REG_SZ, '"%s" --quiet --wake "%%1"' % exe)
+    except Exception as e:
+        log("adhelper:// 등록 실패: %s" % e)
 
 
 def origin_ok(origin):
@@ -240,6 +257,33 @@ def hwp_insert_file(hwp, path):
         hwp.InsertFile(path, 1, 1, 1, 1)
 
 
+# 한글 COM은 만든 스레드에서만 써야 해서, 한글 일은 모두 한 줄로 세워 한 스레드에서 처리합니다.
+_jobs = queue.Queue()
+
+
+def _hwp_worker():
+    while True:
+        fn, args, box, ev = _jobs.get()
+        try:
+            box["r"] = fn(*args)
+        except Exception as e:
+            box["e"] = e
+        ev.set()
+
+
+threading.Thread(target=_hwp_worker, daemon=True).start()
+
+
+def hwp_call(fn, *args, timeout=None):
+    box, ev = {}, threading.Event()
+    _jobs.put((fn, args, box, ev))
+    if not ev.wait(timeout):
+        raise RuntimeError("한글이 응답하지 않습니다.")
+    if "e" in box:
+        raise box["e"]
+    return box.get("r")
+
+
 def do_convert(src, to):
     out_dir = tempfile.mkdtemp(dir=WORK)
     base = os.path.splitext(UPLOADS_NAME(src))[0]
@@ -306,6 +350,7 @@ def cleanup():
 
 # ---------------------------------------------------------------- HTTP
 class Handler(BaseHTTPRequestHandler):
+    timeout = 15          # 말없이 붙잡고 있는 연결은 15초 뒤 끊음
     server_version = "HangulHelper/" + VERSION
 
     def log_message(self, fmt, *args):
@@ -453,7 +498,7 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 src = UPLOADS[data["id"]][0]
                 log("변환 %s → %s" % (UPLOADS_NAME(src), to))
-                self._file(do_convert(src, to))
+                self._file(hwp_call(do_convert, src, to))
                 return
             if self.path.startswith("/merge"):
                 to = data.get("to", "hwp")
@@ -465,30 +510,156 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(400, {"error": "두 개 이상 필요합니다"})
                     return
                 log("합치기 %d개 → %s" % (len(paths), to))
-                self._file(do_merge(paths, to))
+                self._file(hwp_call(do_merge, paths, to))
                 return
             if self.path.startswith("/text"):
                 src = UPLOADS[data["id"]][0]
-                self._json(200, {"text": do_text(src)})
+                self._json(200, {"text": hwp_call(do_text, src)})
                 return
             self._json(404, {"error": "없는 주소"})
         except KeyError:
             self._json(400, {"error": "올린 파일을 찾지 못했습니다(시간이 지나 지워졌을 수 있습니다). 다시 시도하세요."})
         except Exception as e:
             log("오류: %s\n%s" % (e, traceback.format_exc()))
-            hwp_quit()
+            try:
+                hwp_call(hwp_quit, timeout=5)
+            except Exception:
+                pass
             self._json(500, {"error": str(e)})
 
 
-class LocalServer(HTTPServer):
-    """윈도우는 같은 포트를 두 프로그램이 함께 잡을 수 있어(주소 재사용) 막아 둡니다."""
+class LocalServer(ThreadingHTTPServer):
+    """여러 요청을 동시에 받습니다(브라우저가 미리 열어 두고 안 쓰는 연결 하나가 나머지를 막지 않게).
+    윈도우는 같은 포트를 두 프로그램이 함께 잡을 수 있어(주소 재사용) 막아 둡니다."""
+    daemon_threads = True
     allow_reuse_address = os.name != "nt"     # 리눅스·맥은 같이 잡을 수 없어 그대로 둠
 
     def server_bind(self):
         import socket
         if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-        HTTPServer.server_bind(self)
+        ThreadingHTTPServer.server_bind(self)
+
+
+# ---------------------------------------------------------------- 스스로 업데이트
+REPO = "heatlove-1/admin-desk"
+UPDATE_FILE = os.path.join(os.environ.get("APPDATA", tempfile.gettempdir()), "AD_helper", "update.json")
+
+
+def _read_update():
+    try:
+        with open(UPDATE_FILE, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def _write_update(d):
+    try:
+        os.makedirs(os.path.dirname(UPDATE_FILE), exist_ok=True)
+        with open(UPDATE_FILE, "w", encoding="utf-8") as f:
+            json.dump(d, f)
+    except Exception:
+        pass
+
+
+def check_update():
+    """GitHub에 새 도우미가 올라왔으면 받아서 바꿔 끼우고 다시 켭니다(사용자가 다시 받을 필요 없음)."""
+    if not FROZEN or os.name != "nt" or "--no-update" in sys.argv:
+        return False
+    import urllib.request
+    import urllib.error
+    # GitHub API는 학교처럼 여러 PC가 한 주소로 나가면 한도(시간당 60번)에 걸려서, 웹 주소의 넘겨주기로 최신 판을 알아냅니다.
+    class _NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *a, **k):
+            return None
+    ua = {"User-Agent": "AD-Helper"}
+    loc = ""
+    try:
+        urllib.request.build_opener(_NoRedirect).open(
+            urllib.request.Request("https://github.com/%s/releases/latest/download/AD-Hangul-Helper.exe" % REPO, headers=ua), timeout=15)
+    except urllib.error.HTTPError as e:
+        loc = e.headers.get("Location") or ""
+    m = re.search(r"/releases/download/([^/]+)/", loc)
+    tag = m.group(1) if m else ""
+    if not tag:
+        return False
+    url = "https://github.com/%s/releases/download/%s/AD-Hangul-Helper.exe" % (REPO, tag)
+    size = 0
+    with urllib.request.urlopen(urllib.request.Request(url, headers=dict(ua, Range="bytes=0-0")), timeout=30) as r:
+        cr = r.headers.get("Content-Range") or ""
+        if "/" in cr:
+            size = int(cr.rsplit("/", 1)[-1])
+    target = INSTALLED or sys.executable
+    # 파일 크기가 같으면 같은 판(새로 만든 exe는 크기가 달라짐)
+    if not size or (os.path.exists(target) and os.path.getsize(target) == size):
+        _write_update({"tag": tag, "at": time.time()})
+        log("업데이트 확인: 최신(%s)입니다." % tag)
+        return False
+    new = target + ".new"
+    log("새 도우미(%s)를 받는 중…" % tag)
+    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "AD-Helper"}), timeout=120) as r, open(new, "wb") as f:
+        shutil.copyfileobj(r, f)
+    if os.path.getsize(new) < 1024 * 1024:
+        os.remove(new)
+        return False
+    old = target + ".old"
+    try:
+        if os.path.exists(old):
+            os.remove(old)
+    except Exception:
+        pass
+    if os.path.normcase(os.path.abspath(sys.executable)) == os.path.normcase(os.path.abspath(target)):
+        os.replace(target, old)       # 실행 중인 exe도 이름은 바꿀 수 있음
+    os.replace(new, target)
+    _write_update({"tag": tag, "at": time.time()})
+    log("새 도우미로 바꿨습니다. 다시 켭니다.")
+    if BRIDGE:
+        BRIDGE.say("새 버전으로 바꿨어요.\n잠깐 다시 켜질게요 🔄", 4, "ok")
+        time.sleep(3)
+    restart_self(target, ["--quiet", "--updated"])
+
+
+def restart_self(exe, args):
+    """새 도우미를 깨끗한 환경으로 띄우고 지금 것은 끝냅니다.
+    (exe 하나짜리 프로그램이 자기를 그냥 다시 띄우면, 새 것이 끝나 가는 옛 것의 임시 폴더를 물려받아 바로 꺼집니다.)"""
+    import subprocess
+    env = {k: v for k, v in os.environ.items() if not k.startswith("_PYI") and k not in ("_MEIPASS2", "TCL_LIBRARY", "TK_LIBRARY")}
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    flags = 0x00000008 | 0x00000200      # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+    try:
+        subprocess.Popen([exe] + args, env=env, close_fds=True, creationflags=flags, cwd=os.path.dirname(exe))
+    except Exception as e:
+        log("다시 켜기 실패: %s" % e)
+        return
+    time.sleep(0.3)
+    os._exit(0)
+
+
+def update_loop():
+    time.sleep(40)
+    while True:
+        try:
+            check_update()
+        except Exception as e:
+            log("업데이트 확인 실패: %s" % e)
+        time.sleep(6 * 3600)
+
+
+def kill_others():
+    """다른 AD 도우미(예전 버전·반쯤 꺼진 것)가 남아 있으면 모두 끕니다. 비서가 둘 뜨는 일을 막습니다."""
+    if not FROZEN or os.name != "nt":
+        return
+    try:
+        import subprocess
+        name = os.path.basename(sys.executable)
+        cmd = ["taskkill", "/F", "/IM", name, "/FI", "PID ne %d" % os.getpid(), "/FI", "PID ne %d" % os.getppid()]
+        r = subprocess.run(cmd, capture_output=True, creationflags=0x08000000, timeout=10)   # 창 없이
+        out = (r.stdout or b"").decode("mbcs", "ignore").strip()
+        if out:
+            log("다른 도우미 정리: " + out[:200])
+    except Exception as e:
+        log("다른 도우미 정리 실패: %s" % e)
 
 
 def _local_get(path):
@@ -513,7 +684,7 @@ def main():
     # 이미 켜져 있는 도우미가 있는지 먼저 물어봅니다.
     old = _local_get("/ping")
     if old:
-        if old.get("version") == VERSION and (old.get("avatar") or {}).get("running"):
+        if old.get("version") == VERSION and (old.get("avatar") or {}).get("running") and "--updated" not in sys.argv:
             _local_get("/avatar/show?on=1")      # 같은 버전: 숨긴 비서만 다시 부르고 끝
             log("이미 켜져 있어 비서만 다시 불렀습니다.")
             return
@@ -523,7 +694,8 @@ def main():
             time.sleep(0.25)
             if not _local_get("/ping"):
                 break
-    for attempt in range(20):
+    kill_others()
+    for attempt in range(60):          # 포트가 풀릴 때까지 최대 30초
         try:
             srv = LocalServer(("127.0.0.1", PORT), Handler)   # 내 PC 안에서만 받습니다
             break
@@ -539,6 +711,12 @@ def main():
     first = False
     if FROZEN and os.name == "nt":
         INSTALLED = install_copy()
+        register_protocol()
+        try:
+            if os.path.exists(INSTALLED + ".old"):
+                os.remove(INSTALLED + ".old")
+        except Exception:
+            pass
         flag = os.path.join(os.environ.get("APPDATA", tempfile.gettempdir()), "AD_helper_v12_started")
         if not os.path.exists(flag):
             first = True
@@ -557,6 +735,7 @@ def main():
                 pass
     th = threading.Thread(target=srv.serve_forever, daemon=True)
     th.start()
+    threading.Thread(target=update_loop, daemon=True).start()
     try:
         want = "--no-avatar" not in sys.argv and (os.name == "nt" or "--avatar" in sys.argv)
         if want:
@@ -564,6 +743,8 @@ def main():
                 import desk_avatar
                 BRIDGE = desk_avatar.Bridge()
                 BRIDGE.first_run = first
+                BRIDGE.hangul = {"convert": lambda src, to: hwp_call(do_convert, src, to),
+                                 "merge": lambda paths, to: hwp_call(do_merge, paths, to)} if os.name == "nt" else None
                 if os.name == "nt":
                     BRIDGE.autostart = (autostart_get, autostart_set)
                 log("바탕화면 비서를 띄웁니다.")
@@ -573,12 +754,23 @@ def main():
                 log("바탕화면 비서를 띄우지 못했습니다: %s\n%s" % (e, traceback.format_exc()))
                 if BRIDGE:
                     BRIDGE.running = False
+                # 업데이트 직후처럼 환경이 꼬여 못 띄운 경우: 깨끗하게 한 번 다시 켬
+                if FROZEN and "--retry" not in sys.argv:
+                    log("깨끗한 환경으로 한 번 다시 켭니다.")
+                    try:
+                        srv.server_close()
+                    except Exception:
+                        pass
+                    restart_self(INSTALLED or sys.executable, ["--quiet", "--retry"])
         while th.is_alive():
             th.join(1)
     except KeyboardInterrupt:
         pass
     finally:
-        hwp_quit()
+        try:
+            hwp_call(hwp_quit, timeout=5)
+        except Exception:
+            pass
         shutil.rmtree(WORK, ignore_errors=True)
 
 
