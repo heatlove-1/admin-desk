@@ -35,7 +35,18 @@ IDLE = ["normal", "normal", "normal", "think", "coffee", "note", "search", "ok",
 AI_SITES = [("Gemini", "https://gemini.google.com/app"), ("Claude", "https://claude.ai/new"), ("ChatGPT", "https://chatgpt.com/")]
 FONT = "맑은 고딕" if os.name == "nt" else "TkDefaultFont"
 
-_log = print
+def _safe_print(*a):
+    """콘솔이 한글을 못 쓰는 곳(GitHub 시험 PC 등)에서도 멈추지 않게."""
+    try:
+        print(*a, flush=True)
+    except Exception:
+        try:
+            print(*(str(x).encode("ascii", "replace").decode() for x in a), flush=True)
+        except Exception:
+            pass
+
+
+_log = _safe_print
 
 
 def _read_json(path, default):
@@ -1145,7 +1156,7 @@ class Avatar:
             self.b.visible = False
 
 
-def run(bridge, log=print):
+def run(bridge, log=_safe_print):
     """화면 비서를 띄우고 멈춰 있습니다(주 스레드에서 불러야 함)."""
     global _log
     _log = log
@@ -1179,7 +1190,7 @@ def selftest():
     a.close_panel()
     assert desk_tools is not None, "desk_tools 없음"
     if desk_tools.PdfWriter is None:
-        print("주의: pypdf 없음 → PDF 합치기는 AD 화면으로 넘깁니다")
+        _safe_print("warning: pypdf missing")
     png = os.path.join(tempfile.mkdtemp(), "시험.png")
     Image.new("RGB", (50, 40), (10, 20, 30)).save(png)
     a.drop_menu([png])
