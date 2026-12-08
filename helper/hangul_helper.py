@@ -29,7 +29,7 @@ import urllib.parse
 import uuid
 from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 
-VERSION = "1.5"
+VERSION = "1.6"
 PORT = 8765
 ALLOWED_ORIGINS = [
     "https://heatlove-1.github.io",
@@ -603,9 +603,22 @@ def check_update():
     if BRIDGE:
         BRIDGE.say("새 버전으로 바꿨어요.\n잠깐 다시 켜질게요 🔄", 4, "ok")
         time.sleep(3)
+    restart_self(target, ["--quiet", "--updated"])
+
+
+def restart_self(exe, args):
+    """새 도우미를 깨끗한 환경으로 띄우고 지금 것은 끝냅니다.
+    (exe 하나짜리 프로그램이 자기를 그냥 다시 띄우면, 새 것이 끝나 가는 옛 것의 임시 폴더를 물려받아 바로 꺼집니다.)"""
     import subprocess
-    subprocess.Popen([target, "--quiet", "--updated"], close_fds=True)
-    time.sleep(1)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("_PYI") and k not in ("_MEIPASS2", "TCL_LIBRARY", "TK_LIBRARY")}
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    flags = 0x00000008 | 0x00000200      # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+    try:
+        subprocess.Popen([exe] + args, env=env, close_fds=True, creationflags=flags, cwd=os.path.dirname(exe))
+    except Exception as e:
+        log("다시 켜기 실패: %s" % e)
+        return
+    time.sleep(0.3)
     os._exit(0)
 
 
