@@ -347,7 +347,7 @@
         sub: "Admin Desk",
         tagline: "교육행정 업무 데스크 · 행정직·관리직용",
         version: "1.0",
-        build: "1208.2351",
+        build: "1209.1031",
         // 묶을 때 날짜·시각이 들어갑니다(새 버전이 적용됐는지 확인용)
         credit: "Made by SmartVibe",
         maker: "SmartVibe",
@@ -2511,6 +2511,17 @@
   var fails = 0;
   var listeners2 = [];
   var nativeOn = () => on;
+  var edu = null;
+  var eduState = () => edu;
+  function setEdu(e) {
+    const k = JSON.stringify(e && e.counts) + (e && e.stale);
+    if (k === JSON.stringify(edu && edu.counts) + (edu && edu.stale)) {
+      edu = e;
+      return;
+    }
+    edu = e;
+    window.dispatchEvent(new CustomEvent("desk:edufine", { detail: e }));
+  }
   function onNative(fn) {
     listeners2.push(fn);
   }
@@ -2568,6 +2579,7 @@
         const r = await avatarInbox();
         fails = 0;
         if (r.avatar && !r.avatar.running) setOn(false);
+        if ("edufine" in r) setEdu(r.edufine);
         for (const c of r.cmds || []) await run(c);
       } catch (e) {
         miss();
@@ -3976,7 +3988,7 @@
     const page = h(`<div class="page home">
     <div class="hero"><div><div class="hero-date">${now.getFullYear()}. ${now.getMonth() + 1}. ${now.getDate()}.(${weekdayKo(now)})</div>
       <h2>${esc(nm ? nm + " " + (state.settings.userCall || "선생님") : "오늘")}, 무엇부터 할까요?</h2>
-      <div class="stats"><button data-stat="schedule" title="일정(달력)으로 가기"><b>${todaySc.length}</b>오늘 일정</button><button data-stat="deadline" title="마감 목록으로 가기"><b>${week.length}</b>7일 안 마감</button><button data-stat="task" title="업무 목록으로 가기"><b>${tasks.length}</b>할 일</button><button data-stat="over" class="${overdue.length ? "red" : ""}" title="기한 지난 일 보기"><b>${overdue.length}</b>기한 지남</button></div></div>
+      <div class="stats"><button data-stat="schedule" title="일정(달력)으로 가기"><b>${todaySc.length}</b>오늘 일정</button><button data-stat="deadline" title="마감 목록으로 가기"><b>${week.length}</b>7일 안 마감</button><button data-stat="task" title="업무 목록으로 가기"><b>${tasks.length}</b>할 일</button><button data-stat="over" class="${overdue.length ? "red" : ""}" title="기한 지난 일 보기"><b>${overdue.length}</b>기한 지남</button><button data-stat="edu" class="edu" hidden title="에듀파인 열기"><b>0</b>에듀파인 결재</button></div></div>
       <div class="hero-links pc-only">
         <button class="tile" data-go="gongmun"><span>📄</span><b>공문 작업실</b><small>AI 작성·수정·점검</small></button>
         <button class="tile" data-go="files"><span>🧰</span><b>파일 도구</b><small>용량 줄이기·PDF·합치기</small></button>
@@ -4014,8 +4026,22 @@
     fill("tk", tasks.filter((x) => !todayList.some((e) => e[1] === x)), "업무", "할 일이 없습니다.");
     fill("ov", live(state.memos).sort((a, b) => b.pinned - a.pinned || String(b.ts).localeCompare(String(a.ts))).slice(0, 4), "메모", "메모가 없습니다.");
     $$("[data-go]", page).forEach((b) => b.onclick = () => nav2(b.dataset.go));
+    const eduBtn = $("[data-stat=edu]", page);
+    const drawEdu = () => {
+      const e = eduState(), c = e && !e.stale && e.counts;
+      eduBtn.hidden = !c;
+      if (!c) return;
+      eduBtn.classList.toggle("red", !!c.urgent);
+      eduBtn.innerHTML = "<b>" + (c.approval ?? c.progress ?? 0) + "</b>" + (c.approval != null ? "에듀파인 결재" + (c.urgent ? " (긴급 " + c.urgent + ")" : "") : "에듀파인 문서진행");
+      eduBtn.title = "에듀파인 열기 · 문서진행 " + (c.progress || 0) + " · 발송대기 " + (c.outbox || 0) + " · 메일 " + (c.mail || 0);
+    };
+    drawEdu();
+    window.addEventListener("desk:edufine", () => {
+      if (page.isConnected) drawEdu();
+    });
     $$("[data-stat]", page).forEach((b) => b.onclick = () => {
       const k = b.dataset.stat;
+      if (k === "edu") return window.open("https://klef.pen.go.kr/", "_blank", "noopener");
       if (k !== "over") return nav2(k);
       if (!overdue.length) return toast("기한 지난 일이 없어요 👍");
       showList("⚠ 기한 지난 일 " + overdue.length + "건", overdue.sort((a, b2) => a.date.localeCompare(b2.date)).map((x) => [state.deadlines.includes(x) ? "마감" : "업무", x]));
