@@ -29,7 +29,7 @@ import urllib.parse
 import uuid
 from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 
-VERSION = "2.1"
+VERSION = "2.2"
 PORT = 8765
 ALLOWED_ORIGINS = [
     "https://heatlove-1.github.io",
@@ -237,24 +237,51 @@ def hwp_save_as(hwp, path, to):
     raise RuntimeError("저장하지 못했습니다(%s): %s" % (fmt, "; ".join(errs[:3])))
 
 
+def _try(*fns):
+    """한글 버전마다 COM 함수의 인자 개수가 달라서, 되는 방법을 차례로 시도합니다."""
+    errs = []
+    for f in fns:
+        try:
+            r = f()
+            if r is not False:
+                return True
+            errs.append("결과 False")
+        except Exception as e:
+            errs.append(str(e))
+    raise RuntimeError("; ".join(errs[:3]))
+
+
 def hwp_insert_file(hwp, path):
     """문서 끝에 쪽을 나누고 다른 한글 파일을 끼워 넣습니다(쪽 모양·글자 모양 유지)."""
-    hwp.MovePos(3)                       # 문서 끝
-    hwp.HAction.Run("BreakPage")
-    pset = hwp.HParameterSet.HInsertFile
-    hwp.HAction.GetDefault("InsertFile", pset.HSet)
-    pset.filename = path
-    pset.KeepSection = 1
-    pset.KeepCharshape = 1
-    pset.KeepParashape = 1
-    pset.KeepStyle = 1
     try:
-        pset.MoveNextPos = 1
-    except Exception:
-        pass
-    if not hwp.HAction.Execute("InsertFile", pset.HSet):
-        # 예전 버전용
-        hwp.InsertFile(path, 1, 1, 1, 1)
+        _try(lambda: hwp.HAction.Run("MoveDocEnd"), lambda: hwp.MovePos(3, 0, 0), lambda: hwp.MovePos(3))
+    except Exception as e:
+        log("문서 끝 이동 실패: %s" % e)
+    try:
+        hwp.HAction.Run("BreakPage")
+    except Exception as e:
+        log("쪽 나누기 실패: %s" % e)
+
+    def by_action():
+        pset = hwp.HParameterSet.HInsertFile
+        hwp.HAction.GetDefault("InsertFile", pset.HSet)
+        pset.filename = path
+        pset.KeepSection = 1
+        pset.KeepCharshape = 1
+        pset.KeepParashape = 1
+        pset.KeepStyle = 1
+        try:
+            pset.MoveNextPos = 1
+        except Exception:
+            pass
+        return hwp.HAction.Execute("InsertFile", pset.HSet)
+    try:
+        _try(by_action,
+             lambda: hwp.InsertFile(path, 1, 1, 1, 1, 1),
+             lambda: hwp.InsertFile(path, 1, 1, 1, 1),
+             lambda: hwp.InsertFile(path))
+    except Exception as e:
+        raise RuntimeError("파일을 끼워 넣지 못했습니다: %s / %s" % (os.path.basename(path), e))
 
 
 # 한글 COM은 만든 스레드에서만 써야 해서, 한글 일은 모두 한 줄로 세워 한 스레드에서 처리합니다.
