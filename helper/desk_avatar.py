@@ -145,7 +145,7 @@ class Bridge:
     def set_edufine(self, d):
         if d.get("snap"):
             with self.lock:
-                self.edufine = dict(d["snap"], recvAt=time.time())
+                self.edufine = dict(d["snap"], recvAt=time.time(), ext=d.get("ext") or self.edufine.get("ext"))
         ev = d.get("event")
         if ev and ev.get("title"):
             self.ui.put(("edufine", ev))

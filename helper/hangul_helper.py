@@ -29,7 +29,7 @@ import urllib.parse
 import uuid
 from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 
-VERSION = "2.5"
+VERSION = "2.6"
 PORT = 8765
 ALLOWED_ORIGINS = [
     "https://heatlove-1.github.io",
@@ -418,7 +418,7 @@ class Handler(BaseHTTPRequestHandler):
     def _guard(self):
         origin = self.headers.get("Origin", "")
         # 에듀파인 알리미(크롬 확장)는 현황 보내기와 연결 확인만 허용
-        if origin.startswith("chrome-extension://") and (self.path.startswith("/edufine") or self.path.startswith("/ping")):
+        if origin.startswith("chrome-extension://") and (self.path.startswith("/edufine") or self.path.startswith("/ping") or self.path.startswith("/ext/version")):
             return True
         if not origin_ok(origin):
             log("거부한 요청: " + origin)
@@ -473,6 +473,29 @@ class Handler(BaseHTTPRequestHandler):
                 return
         if self.path.startswith("/edufine"):
             self._json(200, {"edufine": BRIDGE.edufine_snap() if BRIDGE else None})
+            return
+        if self.path.startswith("/ext/version"):          # 알리미가 "내 파일이 새로 바뀌었나?" 물을 때
+            self._json(200, {"version": ext_local_version()})
+            return
+        if self.path.startswith("/ext/status"):
+            seen = (BRIDGE.edufine.get("ext") if BRIDGE else None) or None
+            self._json(200, {"dir": ext_dir(), "version": ext_local_version(), "connected": seen})
+            return
+        if self.path.startswith("/ext/install"):
+            try:
+                r = ext_sync(force="force=1" in self.path)
+                self._json(200, dict(r, ok=True))
+            except Exception as e:
+                self._json(500, {"ok": False, "error": "알리미 파일을 받지 못했어요: %s" % e})
+            return
+        if self.path.startswith("/ext/open"):
+            try:
+                os.makedirs(ext_dir(), exist_ok=True)
+                if os.name == "nt":
+                    os.startfile(ext_dir())
+                self._json(200, {"ok": True, "dir": ext_dir()})
+            except Exception as e:
+                self._json(500, {"ok": False, "error": str(e)})
             return
         if self.path.startswith("/autostart"):
             on = "on=1" in self.path
@@ -674,6 +697,57 @@ def restart_self(exe, args):
     os._exit(0)
 
 
+# ---------- 에듀파인 알리미(크롬 확장) 파일을 내 PC에 두고 최신으로 유지 ----------
+EXT_BASE = "https://heatlove-1.github.io/admin-desk/extension/edufine/"
+EXT_LOCK = threading.Lock()
+
+
+def ext_dir():
+    return os.path.join(os.environ.get("LOCALAPPDATA") or tempfile.gettempdir(), "AD_Helper", "edufine")
+
+
+def _ver(v):
+    try:
+        return tuple(int(x) for x in str(v).split("."))
+    except Exception:
+        return (0,)
+
+
+def ext_local_version():
+    try:
+        with open(os.path.join(ext_dir(), "manifest.json"), encoding="utf-8") as f:
+            return json.load(f).get("version", "")
+    except Exception:
+        return ""
+
+
+def ext_sync(force=False):
+    """웹(GitHub Pages)에 올린 알리미가 더 새것이면 내 PC 폴더를 바꿉니다. 크롬이 이 폴더를 읽습니다."""
+    import urllib.request
+    with EXT_LOCK:
+        get = lambda name: urllib.request.urlopen(urllib.request.Request(
+            EXT_BASE + name + "?t=%d" % time.time(), headers={"User-Agent": "AD-Helper", "Cache-Control": "no-cache"}), timeout=30).read()
+        files = json.loads(get("files.json").decode("utf-8"))
+        remote = json.loads(get("manifest.json").decode("utf-8")).get("version", "")
+        local = ext_local_version()
+        if local and not force and _ver(remote) <= _ver(local):
+            return {"dir": ext_dir(), "version": local, "updated": False}
+        tmp = ext_dir() + ".new"
+        shutil.rmtree(tmp, ignore_errors=True)
+        os.makedirs(tmp)
+        for name in files:
+            if "/" in name or "\\" in name or name.startswith("."):
+                continue
+            with open(os.path.join(tmp, name), "wb") as f:
+                f.write(get(name))
+        os.makedirs(ext_dir(), exist_ok=True)
+        for name in os.listdir(tmp):          # 폴더는 그대로 두고 안의 파일만 바꿈(크롬이 같은 폴더를 계속 씀)
+            shutil.copyfile(os.path.join(tmp, name), os.path.join(ext_dir(), name))
+        shutil.rmtree(tmp, ignore_errors=True)
+        log("에듀파인 알리미 파일 %s → %s" % (local or "없음", remote))
+        return {"dir": ext_dir(), "version": remote, "updated": True}
+
+
 def update_loop():
     time.sleep(40)
     while True:
@@ -681,6 +755,11 @@ def update_loop():
             check_update()
         except Exception as e:
             log("업데이트 확인 실패: %s" % e)
+        try:
+            if ext_local_version():           # 알리미를 설치한 사람만 자동으로 최신 유지
+                ext_sync()
+        except Exception as e:
+            log("알리미 업데이트 확인 실패: %s" % e)
         time.sleep(6 * 3600)
 
 
