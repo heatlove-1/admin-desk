@@ -550,27 +550,71 @@ class Avatar:
         self._hover_job = self.root.after(700, self.hover_brief)
 
     def hover_brief(self):
-        """마우스를 잠깐 올려 두면 오늘 남은 일정과 마감을 머리 위에 보여 줌."""
+        """마우스를 잠깐 올려 두면 오늘 남은 일정과 마감을 머리 위 카드로 보여 줌."""
         self._hover_job = None
-        if self.panel or self.bubble or self.drag:
+        if self.panel or self.bubble or self.drag or getattr(self, "menu_win", None):
             return
         b = briefing(self.st)
+        th = self.theme()
         now = datetime.datetime.now().strftime("%H:%M")
-        lines = []
+        rows = []          # (배지 글자, 색, 제목)
         for x in b["today_sc"]:
             if (x.get("time") or "99:99") >= now or not x.get("time"):
-                lines.append("📅 %s  %s" % (x.get("time") or "종일", x.get("title", "")[:26]))
+                rows.append((x.get("time") or "종일", "#2563eb", x.get("title", "")))
         for x in b["today_dl"]:
-            lines.append("⏰ 오늘 마감  %s" % x.get("title", "")[:24])
+            rows.append(("오늘 마감", "#e5484d", x.get("title", "")))
         for x in b["soon"][:2]:
-            lines.append("⌛ %s  %s" % (when_label(x), x.get("title", "")[:24]))
-        if b["overdue"]:
-            lines.append("⚠ 기한 지난 일 %d건" % len(b["overdue"]))
-        if not lines:
-            lines = ["오늘 남은 일정이 없어요 👍"]
-        self.say("\n".join(lines[:6]) + "\n(누르면 자세히)", 6, "point")
+            rows.append((when_label(x), "#e8590c", x.get("title", "")))
+        self.brief_card(rows[:6], len(b["overdue"]), th)
+
+    def brief_card(self, rows, overdue, th):
+        tk = self.tk
+        self.hide_bubble()
+        card, fg, sub = th["card"], th["fg"], th["sub"]
+        W = self.px(300)
+        d = datetime.date.today()
+        head = "오늘 남은 일  ·  %d. %d.(%s)" % (d.month, d.day, "월화수목금토일"[d.weekday()])
+
+        def click(e=None):
+            self.hide_bubble()
+            self.open_panel()
+
+        def build(f):
+            f.configure(width=W)
+            hd = tk.Frame(f, bg=card)
+            hd.pack(fill="x", pady=(0, self.px(6)))
+            tk.Frame(hd, bg=th["accent"], width=self.px(4), height=self.px(18)).pack(side="left", padx=(0, self.px(8)))
+            tk.Label(hd, text=head, bg=card, fg=fg, font=(FONT, 12, "bold")).pack(side="left")
+            if not rows:
+                tk.Label(f, text="남은 일정이 없어요 👍  여유로운 하루!", bg=card, fg=sub, font=(FONT, 11), anchor="w").pack(fill="x", pady=self.px(4))
+            for label, color, title in rows:
+                r = tk.Frame(f, bg=card)
+                r.pack(fill="x", pady=self.px(3))
+                tk.Label(r, text=label, bg=mix(card, color, 0.13), fg=color, font=(FONT, 10, "bold"),
+                         width=7, pady=self.px(2)).pack(side="left", anchor="n")
+                tk.Label(r, text=title, bg=card, fg=fg, font=(FONT, 11), anchor="w", justify="left",
+                         wraplength=W - self.px(90)).pack(side="left", fill="x", expand=True, padx=(self.px(8), 0))
+            if overdue:
+                w = tk.Label(f, text="⚠  기한 지난 일 %d건" % overdue, bg=mix(card, th["danger"], 0.08), fg=th["danger"],
+                             font=(FONT, 10, "bold"), anchor="w", padx=self.px(8), pady=self.px(3))
+                w.pack(fill="x", pady=(self.px(6), 0))
+            tk.Frame(f, bg=th["border"], height=1).pack(fill="x", pady=(self.px(8), self.px(4)))
+            tk.Label(f, text="누르면 자세히 보기  ›", bg=card, fg=th["accent"], font=(FONT, 10, "bold"), anchor="e").pack(fill="x")
+            for wdg in [f] + list(f.winfo_children()):
+                wdg.configure(cursor="hand2")
+                wdg.bind("<Button-1>", click)
+                for c in wdg.winfo_children():
+                    c.configure(cursor="hand2")
+                    c.bind("<Button-1>", click)
+        bw, w, h = self.rounded(build, card, th["border"], radius=16, tail="down")
+        bw.bind("<Button-1>", click)
+        self.place_near(bw, w, h, above_gap=self.px(12), right_pad=self.px(4))
+        self.bubble = bw
+        bw.after(7000, lambda bb=bw: (self.bubble is bb) and self.hide_bubble())
+        self.set_expr("point", 3)
 
     def on_press(self, e):
+        self.close_menu()
         self.drag = (e.x_root, e.y_root, self.root.winfo_x(), self.root.winfo_y(), False)
 
     def on_move(self, e):
@@ -788,29 +832,91 @@ class Avatar:
         bw.after(int(sec * 1000), lambda b=bw: (self.bubble is b) and self.hide_bubble())
         self.set_expr(expr or random.choice(["point", "normal_t"]), min(3, sec))
 
-    # ---------- 오른쪽 클릭 메뉴
+    # ---------- 오른쪽 클릭 메뉴 (둥근 카드 모양)
+    def close_menu(self, e=None):
+        w = getattr(self, "menu_win", None)
+        self.menu_win = None
+        if w:
+            try:
+                w.destroy()
+            except Exception:
+                pass
+
     def on_menu(self, e):
         tk = self.tk
-        m = tk.Menu(self.root, tearoff=0, font=(FONT, 11))
-        m.add_command(label="📋 오늘 할 일 보기", command=self.open_panel)
-        m.add_command(label="🖥 AD 열기", command=lambda: self.go("home"))
-        m.add_command(label="📥 복사한 글 붙여 넣어 등록", command=self.paste_clip)
-        m.add_separator()
-        m.add_command(label="👦 바이브로 바꾸기" if self.char == "f" else "👧 비비로 바꾸기", command=self.switch_char)
-        m.add_command(label="↘ 오른쪽 아래로 옮기기", command=self.reset_pos)
-        m.add_command(label="🙈 비서 숨기기", command=self.hide_me)
+        self.close_menu()
+        self.hide_bubble()
+        th = self.theme()
+        card, fg, sub = th["card"], th["fg"], th["sub"]
+        auto = None
         if self.b.autostart:
             try:
-                on = bool(self.b.autostart[0]())
+                auto = bool(self.b.autostart[0]())
             except Exception:
-                on = False
-            m.add_command(label=("✅ " if on else "⬜ ") + "컴퓨터 켤 때 같이 켜기", command=lambda: self.set_autostart(not on))
-        m.add_separator()
-        m.add_command(label="⏻ 도우미 끄기", command=self.quit_all)
+                auto = False
+        groups = [
+            [("📋", "오늘 할 일 보기", self.open_panel, "#2563eb"),
+             ("🖥", "AD 열기", lambda: self.go("home"), "#4f6bed"),
+             ("📥", "복사한 글 붙여 넣어 등록", self.paste_clip, "#0d9488")],
+            [("👦" if self.char == "f" else "👧", "바이브로 바꾸기" if self.char == "f" else "비비로 바꾸기", self.switch_char, "#a855f7"),
+             ("↘", "오른쪽 아래로 옮기기", self.reset_pos, "#64748b"),
+             ("🙈", "비서 숨기기", self.hide_me, "#64748b")]
+            + ([("✓" if auto else "○", "컴퓨터 켤 때 같이 켜기" + ("  (켜짐)" if auto else ""), lambda: self.set_autostart(not auto),
+                 th["ok"] if auto else "#94a3b8")] if auto is not None else []),
+            [("⏻", "도우미 끄기", self.quit_all, th["danger"])],
+        ]
+        W = self.px(250)
+
+        def build(f):
+            f.configure(width=W)
+            for gi, g in enumerate(groups):
+                if gi:
+                    tk.Frame(f, bg=th["border"], height=1).pack(fill="x", padx=self.px(4), pady=self.px(4))
+                for icon, label, fn, color in g:
+                    danger = color == th["danger"]
+                    hov = mix(card, color, 0.10)
+                    r = tk.Frame(f, bg=card, cursor="hand2")
+                    r.pack(fill="x")
+                    ic = tk.Label(r, text=icon, bg=mix(card, color, 0.14), fg=color, font=(FONT, 11), width=3, pady=self.px(2), cursor="hand2")
+                    ic.pack(side="left", padx=(self.px(4), self.px(10)), pady=self.px(3))
+                    lb = tk.Label(r, text=label, bg=card, fg=color if danger else fg, font=(FONT, 11, "bold" if danger else "normal"),
+                                  anchor="w", cursor="hand2")
+                    lb.pack(side="left", fill="x", expand=True, padx=(0, self.px(10)))
+                    ws = (r, lb)
+
+                    def run(e=None, fn=fn):
+                        self.close_menu()
+                        try:
+                            fn()
+                        except Exception as ex:
+                            _log("메뉴 오류: %s" % ex)
+                    for wdg in (r, ic, lb):
+                        wdg.bind("<Button-1>", run)
+                        wdg.bind("<Enter>", lambda e, ws=ws, hv=hov: [x.configure(bg=hv) for x in ws])
+                        wdg.bind("<Leave>", lambda e, ws=ws: [x.configure(bg=card) for x in ws])
+        win, w, h = self.rounded(build, card, th["border"], radius=14)
+        l, t, rr, bt = self.area()
+        x = min(max(l + 4, e.x_root - w + self.px(20)), rr - w - 4)
+        y = e.y_root - h - self.px(6)
+        if y < t + 4:
+            y = min(e.y_root + self.px(6), bt - h - 4)
+        win.geometry("+%d+%d" % (x, y))
+        self.menu_win = win
+        win.bind("<Escape>", self.close_menu)
+        win.bind("<FocusOut>", lambda ev: win.after(120, lambda: (self.menu_win is win) and self._menu_lost(win)))
         try:
-            m.tk_popup(e.x_root, e.y_root)
-        finally:
-            m.grab_release()
+            win.focus_force()
+        except Exception:
+            pass
+        win.after(15000, lambda: (self.menu_win is win) and self.close_menu())
+
+    def _menu_lost(self, win):
+        try:
+            f = win.focus_get()
+        except Exception:
+            f = None
+        if f is None:
+            self.close_menu()
 
     def set_autostart(self, on):
         try:
@@ -1417,7 +1523,10 @@ def selftest():
         _safe_print("warning: pypdf missing")
     png = os.path.join(tempfile.mkdtemp(), "시험.png")
     Image.new("RGB", (50, 40), (10, 20, 30)).save(png)
+    a.on_menu(type("E", (), {"x_root": 600, "y_root": 600})())
+    a.close_menu()
     a.drop_menu([png])
+    a.hide_bubble()
     a.hover_brief()
     a.show_result([(png, "시험")])
     br.set_state(dict(br.state, char="f"))
