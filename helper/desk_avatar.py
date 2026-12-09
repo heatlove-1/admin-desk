@@ -700,12 +700,13 @@ class Avatar:
                 elif kind == "progress":
                     if self.busy and time.time() - self._prog_at > 0.8:
                         self._prog_at = time.time()
-                        self.say("⏳ " + self.busy + "\n" + job[1], 900, "note")
+                        self.card("busy", self.busy + "…", [(job[1], "")], sec=900, expr="note")
                 elif kind == "result":
                     self.show_result(job[1])
                 elif kind == "fail":
                     self.busy = None
-                    self.say("⚠ " + job[1], 10, "sorry")
+                    msg = job[1].replace("처리하지 못했어요.\n", "")
+                    self.card("fail", "처리하지 못했어요", [(msg, "")] if msg != job[1] else [], "" if msg != job[1] else msg, sec=12, expr="sorry")
         except queue.Empty:
             pass
         except Exception as e:
@@ -1227,7 +1228,7 @@ class Avatar:
                  "pdf_shrink": "PDF 줄이는 중", "pdf_split": "PDF 나누는 중"}
         self.busy = names.get(key, "처리 중")
         self._prog_at = 0
-        self.say("⏳ " + self.busy + "…", 900, "note")
+        self.card("busy", self.busy + "…", note="파일 %d개 · 잠시만 기다려 주세요" % len(paths), sec=900, expr="note")
         tmb = self.st.get("compressMB") or 10
 
         def work():
@@ -1242,18 +1243,65 @@ class Avatar:
                     self.b.ui.put(("fail", "처리하지 못했어요.\n" + msg[:160]))
         threading.Thread(target=work, daemon=True).start()
 
+    def card(self, tone, title, rows=(), note="", button="", on_click=None, sec=8, expr=None):
+        """머리 위 카드: tone = ok / busy / fail. rows = [(굵은 글, 작은 글)]."""
+        if not self.b.visible:
+            return
+        tk = self.tk
+        self.hide_bubble()
+        th = self.theme()
+        card, fg, sub = th["card"], th["fg"], th["sub"]
+        color, icon = {"ok": (th["ok"], "✓"), "busy": (th["accent"], "⏳"), "fail": (th["danger"], "!")}.get(tone, (th["accent"], "i"))
+        W = self.px(300)
+
+        def click(e=None):
+            self.hide_bubble()
+            if on_click:
+                try:
+                    on_click()
+                except Exception as ex:
+                    _log("카드 클릭 오류: %s" % ex)
+
+        def build(f):
+            f.configure(width=W)
+            hd = tk.Frame(f, bg=card)
+            hd.pack(fill="x")
+            tk.Label(hd, text=icon, bg=color, fg="#ffffff", font=(FONT, 11, "bold"), width=2, pady=self.px(1)).pack(side="left")
+            tk.Label(hd, text=title, bg=card, fg=color if tone == "fail" else fg, font=(FONT, 12, "bold"),
+                     anchor="w").pack(side="left", padx=(self.px(8), 0))
+            if rows:
+                box = tk.Frame(f, bg=mix(card, color, 0.06))
+                box.pack(fill="x", pady=(self.px(8), 0))
+                for big, small in rows:
+                    tk.Label(box, text=big, bg=box["bg"], fg=fg, font=(FONT, 11, "bold"), anchor="w", justify="left",
+                             wraplength=W - self.px(24)).pack(fill="x", padx=self.px(10), pady=(self.px(6), 0))
+                    if small:
+                        tk.Label(box, text=small, bg=box["bg"], fg=sub, font=(FONT, 10), anchor="w", justify="left",
+                                 wraplength=W - self.px(24)).pack(fill="x", padx=self.px(10))
+                tk.Frame(box, bg=box["bg"], height=self.px(6)).pack(fill="x")
+            if note:
+                tk.Label(f, text=note, bg=card, fg=sub, font=(FONT, 10), anchor="w", justify="left",
+                         wraplength=W).pack(fill="x", pady=(self.px(6), 0))
+            if button:
+                bt = self._btn(f, button, click, th, primary=True)
+                bt.pack(fill="x", pady=(self.px(10), 0))
+        bw, w, h = self.rounded(build, card, mix(th["border"], color, 0.35), radius=16, tail="down")
+        if on_click:
+            bw.bind("<Button-1>", click)
+        self.place_near(bw, w, h, above_gap=self.px(12), right_pad=self.px(4))
+        self.bubble = bw
+        bw.after(int(sec * 1000), lambda bb=bw: (self.bubble is bb) and self.hide_bubble())
+        self.set_expr(expr or "normal_t", min(3, sec))
+
     def show_result(self, outs):
         self.busy = None
         if not outs:
-            self.say("처리할 파일이 없었어요.", 4, "think")
+            self.card("fail", "처리할 파일이 없었어요", sec=4, expr="think")
             return
-        lines = []
-        for path, info in outs[:4]:
-            lines.append("· %s\n   %s" % (os.path.basename(path)[:30], info))
-        if len(outs) > 4:
-            lines.append("외 %d개" % (len(outs) - 4))
+        rows = [(os.path.basename(path), info) for path, info in outs[:3]]
+        note = ("외 %d개 더 있어요" % (len(outs) - 3)) if len(outs) > 3 else ""
         first = outs[0][0]
-        self.say("✅ 다 됐어요!\n" + "\n".join(lines) + "\n\n👉 누르면 폴더를 열어요", 20, "ok", on_click=lambda: open_folder(first))
+        self.card("ok", "다 됐어요!", rows, note, "📂  폴더 열기", lambda: open_folder(first), 20, "ok")
 
     # ---------- 색
     def theme(self):
@@ -1529,6 +1577,8 @@ def selftest():
     a.hide_bubble()
     a.hover_brief()
     a.show_result([(png, "시험")])
+    a.card("busy", "PDF 나누는 중…", [("(3/10) 시험.pdf", "")], sec=1)
+    a.card("fail", "처리하지 못했어요", [("오류 내용", "")], sec=1)
     br.set_state(dict(br.state, char="f"))
     br.show(True)
     a.root.after(1500, a.root.destroy)
