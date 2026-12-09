@@ -29,7 +29,7 @@ import urllib.parse
 import uuid
 from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 
-VERSION = "2.6"
+VERSION = "2.7"
 PORT = 8765
 ALLOWED_ORIGINS = [
     "https://heatlove-1.github.io",
@@ -385,7 +385,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _cors(self):
         origin = self.headers.get("Origin", "")
-        if origin and origin_ok(origin):
+        ext_ok = origin.startswith("chrome-extension://") and any(self.path.startswith(p) for p in ("/edufine", "/ping", "/ext/version"))
+        if origin and (origin_ok(origin) or ext_ok):
             self.send_header("Access-Control-Allow-Origin", origin)
             self.send_header("Vary", "Origin")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
