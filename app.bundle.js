@@ -347,7 +347,7 @@
         sub: "Admin Desk",
         tagline: "교육행정 업무 데스크 · 행정직·관리직용",
         version: "1.0",
-        build: "1209.1031",
+        build: "1209.1159",
         // 묶을 때 날짜·시각이 들어갑니다(새 버전이 적용됐는지 확인용)
         credit: "Made by SmartVibe",
         maker: "SmartVibe",
@@ -1657,6 +1657,20 @@
     cache.at = 0;
     return (await r.json()).autostart;
   }
+  async function getJ(path, ms = 2500) {
+    const ctl = new AbortController();
+    const t2 = setTimeout(() => ctl.abort(), ms);
+    try {
+      const r = await fetch(base() + path, { signal: ctl.signal });
+      if (!r.ok) throw await err(r);
+      return await r.json();
+    } finally {
+      clearTimeout(t2);
+    }
+  }
+  var extStatus = () => getJ("/ext/status");
+  var extInstall = () => getJ("/ext/install", 6e4);
+  var extOpen = () => getJ("/ext/open");
   async function quit() {
     try {
       await fetch(base() + "/quit");
@@ -6634,6 +6648,58 @@ function out(o) {
   // js/views/settings.js
   init_store();
   init_util();
+  var EXT_ZIP = "extension/edufine.zip";
+  async function drawExt(box) {
+    let st = null;
+    try {
+      st = await extStatus();
+    } catch (e) {
+      st = null;
+    }
+    if (!st) {
+      box.innerHTML = `<p>AD 도우미가 켜져 있으면 <b>설치 파일 준비 → 자동 업데이트</b>까지 해 줍니다. 도우미 없이 설치하려면:</p>
+      <p><a class="btn sm" href="${EXT_ZIP}" download>⬇ 알리미 zip 받기</a> <span class="muted">압축을 푼 뒤 아래 3~5단계대로 설치하세요. (이 방법은 새 버전이 나오면 다시 받아야 해요)</span></p>` + STEPS3("압축을 푼 폴더");
+      return;
+    }
+    const on2 = st.connected;
+    box.innerHTML = (on2 ? `<p class="ok-line">✅ 설치되어 비서와 연결됨 <b>v${esc(on2)}</b> · 새 버전은 도우미가 알아서 바꿔 줘요.</p>
+      <details><summary>다시 설치하기</summary>` : "") + `<ol class="steps">
+      <li><button class="btn sm primary" data-ext-prep>① 설치 파일 준비</button> <span data-ext-st class="muted">${st.version ? "준비됨 v" + esc(st.version) : ""}</span>
+        <div data-ext-path ${st.version ? "" : "hidden"} style="margin-top:6px"><code>${esc(st.dir)}</code>
+          <button class="btn sm" data-ext-copy>경로 복사</button> <button class="btn sm ghost" data-ext-open>폴더 열기</button></div></li>
+      <li><button class="btn sm" data-ext-url>② chrome://extensions 주소 복사</button> → 크롬 새 탭 주소창에 붙여 넣고 Enter</li>
+      <li>오른쪽 위 <b>개발자 모드</b>를 켭니다.</li>
+      <li><b>압축해제된 확장 프로그램 로드</b> → 폴더 고르는 창 위쪽 주소칸에 <b>Ctrl+V</b>(①에서 복사한 경로) → Enter → <b>폴더 선택</b></li>
+      <li>툴바의 🧩 퍼즐 → 에듀파인 알리미 <b>📌 고정</b> → 에듀파인에 로그인하면 끝!</li></ol>
+     <p class="muted">예전에 따로 받은 알리미가 있으면 그건 <b>삭제</b>하세요(두 개가 같이 울려요). 처음 한 번만 설치하면, 다음부터는 도우미가 새 버전으로 바꾸고 알리미가 스스로 다시 켜집니다.</p>` + (on2 ? "</details>" : "");
+    const stEl = $("[data-ext-st]", box), pathEl = $("[data-ext-path]", box);
+    $("[data-ext-prep]", box).onclick = async (e) => {
+      e.target.disabled = true;
+      stEl.textContent = "받는 중…";
+      try {
+        const r = await extInstall();
+        stEl.textContent = "✅ 준비됨 v" + r.version;
+        pathEl.hidden = false;
+        $("code", pathEl).textContent = r.dir;
+        await copyText(r.dir);
+        toast("폴더 경로를 복사해 두었어요.");
+      } catch (er) {
+        stEl.textContent = "⚠ " + er.message + " — 도우미를 최신으로 바꾼 뒤 다시 눌러 주세요.";
+      }
+      e.target.disabled = false;
+    };
+    $("[data-ext-copy]", box).onclick = async () => {
+      await copyText($("code", pathEl).textContent);
+      toast("경로를 복사했어요.");
+    };
+    $("[data-ext-open]", box).onclick = () => extOpen().catch((er) => toast(er.message));
+    $("[data-ext-url]", box).onclick = async () => {
+      await copyText("chrome://extensions");
+      toast("복사했어요. 크롬 새 탭 주소창에 붙여 넣으세요.", 4e3);
+    };
+  }
+  var STEPS3 = (where) => `<ol class="steps" start="3"><li><code>chrome://extensions</code> 를 크롬 주소창에 넣고 오른쪽 위 <b>개발자 모드</b> 켜기</li>
+  <li><b>압축해제된 확장 프로그램 로드</b> → ${where} 선택</li><li>🧩 퍼즐 → 에듀파인 알리미 <b>📌 고정</b> → 에듀파인 로그인</li></ol>`;
   function renderSettings(el) {
     const s = state.settings;
     el.innerHTML = "";
@@ -6683,12 +6749,16 @@ function out(o) {
      <details class="small"><summary>데스크앱과 달라지는 점</summary><p class="muted pre">· 알림은 이 화면(탭이나 설치한 앱 창)이 열려 있을 때 울립니다. 닫혀 있으면 울리지 않습니다.
 · 트레이 아이콘·항상 위·창 투명도는 브라우저에서는 할 수 없습니다.
 · 자료는 이 브라우저에만 저장됩니다. 다른 PC에서 쓰려면 백업 파일로 옮기세요.</p></details></div>
+   <div class="card" data-extcard><h3>🧩 에듀파인 알리미 <small class="muted">크롬 확장 · 부산 K-에듀파인</small></h3>
+     <p class="muted small">에듀파인의 결재·문서진행·발송대기 건수를 크롬 툴바에 띄우고, 새 결재와 로그아웃 임박을 바탕화면 비서가 알려 줍니다.</p>
+     <div data-extbody class="small muted">확인 중…</div></div>
    <div class="card"><h3>ℹ ${esc(fullName())}</h3>
      <p>버전 ${APP.version} · 빌드 ${APP.build}${IS_DEMO ? " · <b>데모 체험 중</b>" : ""}</p>
      <p><a href="${APP.instaUrl}" target="_blank" rel="noopener">✦ ${esc(APP.credit)} · ${esc(APP.insta)}</a></p>
      <div class="row gap wrap"><a class="btn sm" href="#intro">소개 화면 보기</a><a class="btn sm" href="?demo=1#home" target="_blank" rel="noopener">데모 새 탭으로 열기</a></div></div>
   </div></div>`);
     el.appendChild(page);
+    drawExt($("[data-extbody]", page));
     $$("[data-s]", page).forEach((i) => {
       i.value = s[i.dataset.s] ?? "";
       i.addEventListener("change", () => {
