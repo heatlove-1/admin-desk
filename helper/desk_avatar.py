@@ -34,6 +34,8 @@ PREFS_FILE = os.path.join(DATA_DIR, "avatar_prefs.json")
 IDLE = ["normal", "normal", "normal", "think", "coffee", "note", "search", "ok", "happy"]
 AI_SITES = [("Gemini", "https://gemini.google.com/app"), ("Claude", "https://claude.ai/new"), ("ChatGPT", "https://chatgpt.com/")]
 FONT = "맑은 고딕" if os.name == "nt" else "TkDefaultFont"
+EDU, EDU_RED = "#7c3aed", "#dc2626"          # 에듀파인 알림 색
+EDU_URL = "https://klef.pen.go.kr/"
 
 def _safe_print(*a):
     """콘솔이 한글을 못 쓰는 곳(GitHub 시험 PC 등)에서도 멈추지 않게."""
@@ -98,6 +100,7 @@ class Bridge:
         self.first_run = False
         self.autostart = None     # (켜짐 확인, 켜기/끄기) 함수 묶음
         self.hangul = None        # {'convert', 'merge'} 한글 기능(도우미가 넣어 줌)
+        self.edufine = {}         # 에듀파인 알리미(크롬 확장)가 보낸 현황
 
     # 웹앱 → 비서
     def set_state(self, st):
@@ -137,6 +140,22 @@ class Bridge:
     def file(self, fid):
         with self.lock:
             return self.files.get(fid)
+
+    # 에듀파인 알리미 → 비서
+    def set_edufine(self, d):
+        if d.get("snap"):
+            with self.lock:
+                self.edufine = dict(d["snap"], recvAt=time.time())
+        ev = d.get("event")
+        if ev and ev.get("title"):
+            self.ui.put(("edufine", ev))
+
+    def edufine_snap(self):
+        with self.lock:
+            e = dict(self.edufine)
+        if not e or time.time() - e.get("recvAt", 0) > 15 * 60:
+            return None
+        return e
 
     def status(self):
         return {"running": self.running, "visible": self.visible, "lastWeb": self.last_web}
@@ -558,6 +577,14 @@ class Avatar:
         th = self.theme()
         now = datetime.datetime.now().strftime("%H:%M")
         rows = []          # (배지 글자, 색, 제목)
+        ef = self.b.edufine_snap()
+        if ef and ef.get("counts") and not ef.get("stale"):
+            c = ef["counts"]
+            parts = ["문서진행 %d" % c.get("progress", 0), "발송대기 %d" % c.get("outbox", 0)]
+            if c.get("mail"):
+                parts.append("메일 %d" % c["mail"])
+            lab = "결재 %d" % c.get("approval", 0) if c.get("approval") is not None else "에듀파인"
+            rows.append((lab, EDU_RED if c.get("urgent") else EDU, ("긴급 %d · " % c["urgent"] if c.get("urgent") else "") + " · ".join(parts)))
         for x in b["today_sc"]:
             if (x.get("time") or "99:99") >= now or not x.get("time"):
                 rows.append((x.get("time") or "종일", "#2563eb", x.get("title", "")))
@@ -703,6 +730,8 @@ class Avatar:
                         self.card("busy", self.busy + "…", [(job[1], "")], sec=900, expr="note")
                 elif kind == "result":
                     self.show_result(job[1])
+                elif kind == "edufine":
+                    self.edufine_alert(job[1])
                 elif kind == "fail":
                     self.busy = None
                     msg = job[1].replace("처리하지 못했어요.\n", "")
@@ -1251,7 +1280,8 @@ class Avatar:
         self.hide_bubble()
         th = self.theme()
         card, fg, sub = th["card"], th["fg"], th["sub"]
-        color, icon = {"ok": (th["ok"], "✓"), "busy": (th["accent"], "⏳"), "fail": (th["danger"], "!")}.get(tone, (th["accent"], "i"))
+        color, icon = {"ok": (th["ok"], "✓"), "busy": (th["accent"], "⏳"), "fail": (th["danger"], "!"),
+                       "edu": (EDU, "✉"), "urgent": (EDU_RED, "!"), "session": (th["warn"], "⏱")}.get(tone, (th["accent"], "i"))
         W = self.px(300)
 
         def click(e=None):
@@ -1292,6 +1322,21 @@ class Avatar:
         self.bubble = bw
         bw.after(int(sec * 1000), lambda bb=bw: (self.bubble is bb) and self.hide_bubble())
         self.set_expr(expr or "normal_t", min(3, sec))
+
+    def edufine_alert(self, ev):
+        """에듀파인 알리미가 보낸 알림(새 결재·새 문서·로그아웃 임박)을 비서 카드로."""
+        kind = ev.get("kind") or "info"
+        tone = {"urgent": "urgent", "session": "session", "stale": "fail"}.get(kind, "edu")
+        lines = [l.strip().lstrip("·").strip() for l in str(ev.get("message") or "").split("\n") if l.strip()]
+        rows = [(l, "") for l in lines[:4]]
+        if kind in ("session", "stale"):
+            rows, note = [], " ".join(lines)
+        else:
+            note = ""
+        sec = 120 if kind == "session" else 30
+        expr = "alarm" if kind in ("urgent", "session") else "point"
+        self.card(tone, ev.get("title", "에듀파인"), rows, note, "🏫  에듀파인 열기",
+                  lambda: open_url(EDU_URL), sec, expr)
 
     def show_result(self, outs):
         self.busy = None
@@ -1579,6 +1624,11 @@ def selftest():
     a.show_result([(png, "시험")])
     a.card("busy", "PDF 나누는 중…", [("(3/10) 시험.pdf", "")], sec=1)
     a.card("fail", "처리하지 못했어요", [("오류 내용", "")], sec=1)
+    br.set_edufine({"snap": {"counts": {"approval": 3, "urgent": 1, "progress": 3, "outbox": 0, "mail": 2}, "stale": False}})
+    a.hide_bubble()
+    a.hover_brief()
+    a.edufine_alert({"title": "긴급 결재 1건 도착", "message": "[긴급] 2027 학교운동부 운영계획\n· 협의회 결과 보고", "kind": "urgent"})
+    a.edufine_alert({"title": "에듀파인 로그아웃 약 5분 전", "message": "화면 위의 연장 버튼을 눌러 주세요.", "kind": "session"})
     br.set_state(dict(br.state, char="f"))
     br.show(True)
     a.root.after(1500, a.root.destroy)

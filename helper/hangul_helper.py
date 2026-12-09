@@ -29,7 +29,7 @@ import urllib.parse
 import uuid
 from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 
-VERSION = "2.4"
+VERSION = "2.5"
 PORT = 8765
 ALLOWED_ORIGINS = [
     "https://heatlove-1.github.io",
@@ -417,6 +417,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def _guard(self):
         origin = self.headers.get("Origin", "")
+        # 에듀파인 알리미(크롬 확장)는 현황 보내기와 연결 확인만 허용
+        if origin.startswith("chrome-extension://") and (self.path.startswith("/edufine") or self.path.startswith("/ping")):
+            return True
         if not origin_ok(origin):
             log("거부한 요청: " + origin)
             self._json(403, {"error": "허용하지 않은 웹 주소입니다: " + origin + " (hangul_helper.py 의 ALLOWED_ORIGINS 에 넣으세요)"})
@@ -451,7 +454,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             if self.path.startswith("/avatar/inbox"):
-                self._json(200, {"cmds": BRIDGE.take(), "avatar": BRIDGE.status()})
+                self._json(200, {"cmds": BRIDGE.take(), "avatar": BRIDGE.status(), "edufine": BRIDGE.edufine_snap()})
                 return
             if self.path.startswith("/avatar/file"):
                 f = BRIDGE.file((q.get("id") or [""])[0])
@@ -468,6 +471,9 @@ class Handler(BaseHTTPRequestHandler):
                 BRIDGE.say((q.get("text") or [""])[0][:300], 6)
                 self._json(200, {"ok": True})
                 return
+        if self.path.startswith("/edufine"):
+            self._json(200, {"edufine": BRIDGE.edufine_snap() if BRIDGE else None})
+            return
         if self.path.startswith("/autostart"):
             on = "on=1" in self.path
             try:
@@ -513,6 +519,11 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, {"id": fid})
                 return
             data = self._body_json()
+            if self.path.startswith("/edufine"):
+                if BRIDGE:
+                    BRIDGE.set_edufine(data)
+                self._json(200, {"ok": True, "avatar": BRIDGE.status() if BRIDGE else None})
+                return
             if self.path.startswith("/avatar/state"):
                 if BRIDGE:
                     BRIDGE.set_state(data)
