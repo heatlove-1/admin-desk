@@ -1,0 +1,42 @@
+{
+  "manifest_version": 3,
+  "name": "에듀파인 문서진행 알리미",
+  "version": "1.8.0",
+  "description": "K-에듀파인·업무포털의 결재·문서진행·발송대기·메일 건수와 결재대기 목록을 툴바 배지와 알림으로 알려주는 개인용 도구 (AD 바탕화면 비서와 연결)",
+  "permissions": [
+    "storage",
+    "alarms",
+    "notifications",
+    "scripting"
+  ],
+  "host_permissions": [
+    "https://klef.pen.go.kr/*",
+    "https://*.eduptl.kr/*",
+    "http://127.0.0.1:8765/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://klef.pen.go.kr/*",
+        "https://*.eduptl.kr/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": true,
+      "match_origin_as_fallback": true
+    }
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "에듀파인 문서진행 알리미",
+    "default_popup": "popup.html"
+  },
+  "icons": {
+    "48": "icon48.png",
+    "128": "icon128.png"
+  }
+}
