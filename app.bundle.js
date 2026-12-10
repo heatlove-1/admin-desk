@@ -346,8 +346,8 @@
         name: "AD",
         sub: "Admin Desk",
         tagline: "교육행정 업무 데스크 · 행정직·관리직용",
-        version: "1.3",
-        build: "1210.1500",
+        version: "1.3.1",
+        build: "1210.1600",
         // 묶을 때 날짜·시각이 들어갑니다(새 버전이 적용됐는지 확인용)
         credit: "Made by SmartVibe",
         maker: "SmartVibe",
@@ -2227,10 +2227,8 @@
     root3.innerHTML = "";
     const el = h(`<div class="page">
     <div class="page-head"><h2>🧰 파일 도구</h2><p class="muted">폴더 정리 · 엑셀 취합 · 개인정보 점검 · 사진대지 · 용량 줄이기 · 합치기. 화면 오른쪽 아래 비서에 파일을 끌어 놓아도 됩니다.</p></div>
-    <div class="drop big" tabindex="0"><div class="drop-icon">📂</div><b>여기에 파일을 끌어 놓거나 눌러서 고르세요</b><span class="muted small">한글 · PDF · 엑셀 · 사진 (여러 개 가능) — 놓으면 그 파일로 할 수 있는 일을 보여 줍니다</span></div>
-    <div class="card tidy-card" data-tidycard><h3>🧹 폴더 정리 <small class="muted">다운로드·바탕화면·D드라이브에 흩어진 파일을 업무별·학교별·종류별 폴더로</small></h3>
-      <p class="muted small">버튼 하나로 정리합니다. 지우지 않고, 내가 만든 하위 폴더 속은 건드리지 않으며, [되돌리기]로 원래 자리에 돌려놓을 수 있어요. 옮기는 일은 내 PC의 AD 도우미가 합니다(파일이 인터넷으로 나가지 않아요).</p>
-      <div data-tidy></div></div>
+    <div class="drop big slim" tabindex="0"><div class="drop-icon">📂</div><b>여기에 파일을 끌어 놓거나 눌러서 고르세요</b><span class="muted small">한글 · PDF · 엑셀 · 사진 (여러 개 가능) — 놓으면 그 파일로 할 수 있는 일을 보여 줍니다</span></div>
+    <div class="card tidy-card" data-tidycard><div data-tidy></div></div>
     <div class="tools-wrap">
     <div class="card tools-card"><h3>📂 파일로 할 수 있는 일 <small class="muted">이름을 누르면 파일부터 고릅니다</small></h3>
       <div class="tool-groups">
@@ -2260,11 +2258,11 @@
         <label class="lbl">사진 최대 크기</label><select class="inp" data-maxside><option>1200</option><option>1600</option><option>2000</option><option>2400</option></select>
         <label class="lbl">사진 품질</label><select class="inp" data-q><option value="0.6">보통(작게)</option><option value="0.75">좋음</option><option value="0.85">아주 좋음</option></select></div></div>
     </div>
-    <div class="card"><h3>🔌 AD 도우미 (바탕화면 비서 · 한글 변환) <span data-st class="pill">확인 중…</span></h3>
-      <p class="muted small pre">${esc(HELPER_HELP)}</p>
+    <div class="card helper-card"><h3>🔌 AD 도우미 <small class="muted">바탕화면 비서 · 한글 변환 · 폴더 정리 · PDF 암호</small> <span data-st class="pill">확인 중…</span></h3>
       <div class="row gap wrap"><a class="btn primary" data-dl href="${HELPER_EXE_URL}">⬇ AD 도우미 받기 (Windows)</a><button class="btn" data-recheck>다시 확인</button>
         <button class="btn" data-auto hidden></button><button class="btn ghost" data-quit hidden>도우미 끄기</button>
         <span class="grow"></span><label class="lbl inline">포트</label><input class="inp" style="width:90px" data-port></div>
+      <details class="helper-help" data-help><summary>설치 방법 · 도우미가 필요한 일</summary><p class="muted small pre">${esc(HELPER_HELP)}</p></details>
     </div>
   </div>`);
     root3.appendChild(el);
@@ -2318,11 +2316,16 @@
       if (f.length) openFileActions(f);
     });
     const st = $("[data-st]", el);
+    let helpSet = false;
     const check2 = async () => {
       st.textContent = "확인 중…";
       const i = await ping(true);
       st.textContent = i ? "연결됨 (v" + i.version + (i.pywin32 ? "" : ", pywin32 없음") + ")" : "꺼짐";
       st.className = "pill " + (i ? "ok" : "off");
+      if (!helpSet) {
+        helpSet = true;
+        $("[data-help]", el).open = !i;
+      }
       const au = $("[data-auto]", el), qt = $("[data-quit]", el);
       au.hidden = qt.hidden = !i;
       $("[data-dl]", el).classList.toggle("primary", !i);
@@ -8606,17 +8609,39 @@ function out(o) {
   window.addEventListener("desk:tidied", () => {
     if (tidyRedraw) tidyRedraw();
   });
+  var tidyOpen = null;
+  // 띠에 보여 줄 한 줄 요약: 폴더 · 마지막 정리 · 켜 둔 방식
+  function tidyWaysShort(st) {
+    const o = st.opts || {};
+    if (st.v !== 2) return "종류별";
+    const w = [];
+    if (o.dup) w.push("중복");
+    if (o.rules_on && (st.rules || []).length) w.push("내 규칙");
+    if (o.school) w.push("학교별");
+    w.push("종류별");
+    return w.join(" → ") + (o.archive ? " + 보관" : "") + (o.auto ? " + 자동" : "");
+  }
+  function tidySummary(st, folders) {
+    if (!folders.length) return "정리할 폴더를 한 번만 골라 두면, 다음부터는 버튼 하나로 정리합니다.";
+    const gone = folders.filter((f) => !f.exists).length;
+    const last = folders.filter((f) => f.last).sort((x, y) => String(y.last.at).localeCompare(String(x.last.at)))[0];
+    const parts = [folders.length === 1 ? folders[0].name || "폴더" : "폴더 " + folders.length + "곳"];
+    parts.push(last ? "마지막 정리 " + String(last.last.at).replace(/^\d{4}-/, "") + " · " + last.last.moved + "개" : "아직 정리한 적 없음");
+    if (gone) parts.push("못 찾는 폴더 " + gone + "곳");
+    parts.push(tidyWaysShort(st));
+    return parts.join(" · ");
+  }
   async function drawTidy(box) {
     tidyRedraw = () => {
       if (box.isConnected) drawTidy(box);
     };
-    if (!box.children.length) box.innerHTML = '<p class="muted small">도우미를 확인하는 중…</p>';
+    if (!box.children.length) box.innerHTML = '<div class="tidy-bar"><b class="tidy-title">🧹 폴더 정리</b><span class="muted small">도우미를 확인하는 중…</span></div>';
     const st = await tidyState();
     if (!box.isConnected) return;
     box.innerHTML = "";
     if (!st.on || st.old || st.error) {
       const msg = !st.on ? helperSeen() ? "AD 도우미가 잠들어 있어요. 깨우면 바로 쓸 수 있어요." : "폴더 정리는 내 PC의 <b>AD 도우미</b>가 합니다. 도우미를 받아 한 번 실행해 주세요." : st.old ? "지금 도우미(v" + esc(st.version || "") + ")에는 폴더 정리가 아직 없어요. 도우미가 스스로 새 버전으로 바뀌면 여기에 나타납니다. 바로 쓰려면 새 도우미를 받아 실행해 주세요." : esc(st.error);
-      const el2 = h('<div class="tidy-off"><p>' + msg + '</p><div class="row gap wrap">' + (!st.on && helperSeen() ? '<button class="btn primary" data-wake>도우미 깨우기</button>' : "") + (st.error ? "" : '<a class="btn' + (!st.on && helperSeen() ? "" : " primary") + '" href="' + HELPER_EXE_URL + '">⬇ AD 도우미 받기</a>') + '<button class="btn" data-re>다시 확인</button></div><p class="muted small" data-note></p></div>');
+      const el2 = h('<div class="tidy-off"><div class="tidy-bar"><b class="tidy-title">🧹 폴더 정리</b><span class="tidy-msg small">' + msg + '</span><span class="grow"></span>' + (!st.on && helperSeen() ? '<button class="btn sm primary" data-wake>도우미 깨우기</button>' : "") + (st.error ? "" : '<a class="btn sm' + (!st.on && helperSeen() ? "" : " primary") + '" href="' + HELPER_EXE_URL + '">⬇ AD 도우미 받기</a>') + '<button class="btn sm" data-re>다시 확인</button></div><p class="muted small" data-note></p></div>');
       box.appendChild(el2);
       $("[data-re]", el2).onclick = () => drawTidy(box);
       const wk = $("[data-wake]", el2);
@@ -8633,16 +8658,54 @@ function out(o) {
     const folders = st.folders || [];
     const live2 = folders.filter((f) => f.exists);
     const el = h(`<div class="tidy">
-    <div class="tidy-top"${live2.length ? "" : " hidden"}>
-      <button class="btn primary big" data-all>🧹 한 번에 정리</button>
-      <span class="muted small">등록한 폴더 ${live2.length}곳에 흩어진 파일을 아래 정리 방식대로 옮깁니다.</span>
-      <span class="grow"></span><button class="btn sm" data-undo hidden></button>
+    <div class="tidy-bar">
+      <b class="tidy-title">🧹 폴더 정리</b>
+      <button class="btn primary" data-all${live2.length ? "" : " hidden"}>한 번에 정리</button>
+      <button class="btn" data-pvall${live2.length ? "" : " hidden"}>미리보기</button>
+      <span class="tidy-sum muted small" data-sum></span>
+      <span class="grow"></span>
+      <button class="btn sm" data-undo hidden></button>
+      <button class="btn sm" data-more aria-expanded="false"></button>
     </div>
-    <div class="tidy-folders" data-fl></div>
-    <div class="tidy-add"><span class="small muted">${folders.length ? "폴더 더하기" : "정리할 폴더를 한 번만 골라 두면, 다음부터는 버튼 하나로 정리합니다."}</span><div class="row gap wrap" data-add></div></div>
-    ${tidyWaysHtml(st)}
+    <div class="tidy-more" data-morebox hidden>
+      <p class="muted small">폴더 바로 아래에 흩어진 파일을 업무별·학교별·종류별 폴더로 옮깁니다. 지우지 않고, 내가 만든 하위 폴더 속은 건드리지 않으며, [되돌리기]로 원래 자리에 돌려놓을 수 있어요. 옮기는 일은 내 PC의 AD 도우미가 합니다(파일이 인터넷으로 나가지 않아요).</p>
+      <div class="tidy-folders" data-fl></div>
+      <div class="tidy-add"><span class="small muted">${folders.length ? "폴더 더하기" : "정리할 폴더 고르기"}</span><div class="row gap wrap" data-add></div></div>
+      ${tidyWaysHtml(st)}
+    </div>
   </div>`);
     box.appendChild(el);
+    // 평소에는 한 줄만. ⚙ 을 누르면 폴더·정리 방식이 펼쳐지고, 그 상태를 기억합니다(폴더가 없으면 펼쳐서 시작)
+    const moreBtn = $("[data-more]", el), moreBox = $("[data-morebox]", el);
+    if (!folders.length) tidyOpen = true;
+    else if (tidyOpen === null) {
+      try {
+        tidyOpen = localStorage.getItem("ad_tidy_open") === "1";
+      } catch (e) {
+        tidyOpen = false;
+      }
+    }
+    const setMore = (on2) => {
+      moreBox.hidden = !on2;
+      moreBtn.setAttribute("aria-expanded", on2 ? "true" : "false");
+      moreBtn.textContent = "⚙ 폴더·정리 방식 " + (on2 ? "▴" : "▾");
+    };
+    setMore(tidyOpen);
+    moreBtn.onclick = () => {
+      tidyOpen = !tidyOpen;
+      try {
+        localStorage.setItem("ad_tidy_open", tidyOpen ? "1" : "0");
+      } catch (e) {
+      }
+      setMore(tidyOpen);
+    };
+    const sum = () => {
+      const t2 = tidySummary(st, folders);
+      const se = $("[data-sum]", el);
+      se.textContent = t2;
+      se.title = t2;
+    };
+    sum();
     const redraw = () => drawTidy(box);
     const guard = async (fn) => {
       try {
@@ -8689,6 +8752,7 @@ function out(o) {
       c.onchange = () => guard(async () => {
         const r = await tidyCall("/tidy/opts", { opts: { [c.dataset.o]: c.checked } });
         st.opts = r.opts || st.opts;
+        sum();
         if (c.dataset.o === "auto" && c.checked) toast("도우미가 켜질 때와 하루 한 번, 받은 지 하루 지난 파일만 옮겨요. 끝나면 비서가 알려 줍니다.", 6e3);
         if (c.dataset.o === "school" && c.checked) await tidyPushSchools(st, true);
       });
@@ -8698,16 +8762,19 @@ function out(o) {
       c.onchange = () => guard(async () => {
         const r = await tidyCall("/tidy/opts", { opts: { [c.dataset.on]: +c.value } });
         st.opts = r.opts || st.opts;
+        sum();
       });
     });
     const rb = $("[data-rules]", el);
     if (rb) rb.onclick = () => guard(() => openTidyRules(st, redraw));
     tidyPushSchools(st, false);
     $("[data-all]", el).onclick = () => guard(() => tidyGo(live2, redraw, true, st));
+    $("[data-pvall]", el).onclick = () => guard(() => tidyPreview(live2, false));
     const ub = $("[data-undo]", el);
     if (st.undo) {
       ub.hidden = false;
-      ub.textContent = (st.undo.auto ? "↩ 자동 정리 되돌리기 (" : "↩ 방금 정리 되돌리기 (") + st.undo.name + " · " + st.undo.count + "개)";
+      ub.textContent = "↩ 되돌리기 (" + st.undo.count + "개)";
+      ub.title = (st.undo.auto ? "자동 정리 되돌리기: " : "방금 정리 되돌리기: ") + st.undo.name + " · " + st.undo.count + "개";
       ub.onclick = () => guard(async () => {
         const r = await tidyCall("/tidy/undo", { run: st.undo.run });
         toast("원래대로 돌려놨어요: " + r.restored + "개" + (r.missing ? " · 찾지 못한 파일 " + r.missing + "개" : ""), 5e3);

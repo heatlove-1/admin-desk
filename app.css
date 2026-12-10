@@ -857,3 +857,22 @@ label.tw { cursor: pointer }
 .pl-done[hidden] { display: none }
 .pl-done code { font: 600 1.05em ui-monospace, "Cascadia Mono", Consolas, monospace; letter-spacing: .06em; user-select: all }
 .pl-done p { flex-basis: 100%; margin: 0 }
+
+/* ───────── v1.3.1 — 파일 도구 화면 정리: 폴더 정리는 한 줄 띠, 설정은 접어 둠 ───────── */
+.drop.big.slim { padding: 22px 24px; gap: 2px }
+.drop.big.slim .drop-icon { font-size: 1.7em; line-height: 1.1 }
+.tidy-card { padding: 11px 14px }
+.tidy-bar { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; min-height: 38px }
+.tidy-title { white-space: nowrap; margin-right: 4px }
+.tidy-sum { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.tidy-msg { flex: 1 1 260px; min-width: 0; color: var(--sub) }
+.tidy-bar [data-more][aria-expanded="true"] { background: var(--soft) }
+.tidy-more { margin-top: 11px; padding-top: 12px; border-top: 1px solid var(--border) }
+.tidy-more[hidden] { display: none }
+.tidy-more > p:first-child { margin: 0 0 10px }
+.tidy-off [data-note]:empty { display: none }
+.tidy-off [data-note] { margin: 8px 0 0 }
+.helper-card h3 small { font-weight: 400; margin: 0 6px }
+.helper-card .helper-help { margin-top: 8px }
+.helper-card .helper-help p { margin: 6px 0 0 }
+@media (max-width: 820px) { .tidy-sum { flex-basis: 100%; white-space: normal } }
