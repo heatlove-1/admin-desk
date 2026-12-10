@@ -346,8 +346,8 @@
         name: "AD",
         sub: "Admin Desk",
         tagline: "교육행정 업무 데스크 · 행정직·관리직용",
-        version: "1.1",
-        build: "1210.1130",
+        version: "1.2",
+        build: "1210.1400",
         // 묶을 때 날짜·시각이 들어갑니다(새 버전이 적용됐는지 확인용)
         credit: "Made by SmartVibe",
         maker: "SmartVibe",
@@ -2186,8 +2186,8 @@
     const el = h(`<div class="page">
     <div class="page-head"><h2>🧰 파일 도구</h2><p class="muted">한글 용량 줄이기 · PDF 변환 · 파일 합치기 · 폴더 정리. 화면 오른쪽 아래 비서에 파일을 끌어 놓아도 됩니다.</p></div>
     <div class="drop big" tabindex="0"><div class="drop-icon">📂</div><b>여기에 파일을 끌어 놓거나 눌러서 고르세요</b><span class="muted small">HWP · HWPX · PDF · 이미지 (여러 개 가능)</span></div>
-    <div class="card tidy-card" data-tidycard><h3>🧹 폴더 정리 <small class="muted">다운로드·바탕화면·D드라이브에 흩어진 파일을 종류별 폴더로</small></h3>
-      <p class="muted small">버튼 하나로 한글 문서·PDF·엑셀·사진… 폴더에 나눠 담습니다. 지우지 않고, 하위 폴더 속은 건드리지 않으며, [되돌리기]로 원래 자리에 돌려놓을 수 있어요. 옮기는 일은 내 PC의 AD 도우미가 합니다(파일이 인터넷으로 나가지 않아요).</p>
+    <div class="card tidy-card" data-tidycard><h3>🧹 폴더 정리 <small class="muted">다운로드·바탕화면·D드라이브에 흩어진 파일을 업무별·학교별·종류별 폴더로</small></h3>
+      <p class="muted small">버튼 하나로 정리합니다. 지우지 않고, 내가 만든 하위 폴더 속은 건드리지 않으며, [되돌리기]로 원래 자리에 돌려놓을 수 있어요. 옮기는 일은 내 PC의 AD 도우미가 합니다(파일이 인터넷으로 나가지 않아요).</p>
       <div data-tidy></div></div>
     <div class="grid3">
       <div class="card"><h3>🗜 한글 용량 줄이기</h3><p class="muted small">문서 속 사진만 줄이고 글·표·서식은 그대로 둡니다. <b>목표 용량</b>을 정하면 그 안에 들어올 때까지 단계적으로 더 줄입니다. HWPX는 브라우저에서 바로, HWP는 한글 도우미를 거칩니다.</p>
@@ -7945,7 +7945,7 @@ function out(o) {
   var appUrl = () => location.origin + location.pathname;
   var FEATURES = [
     ["📄", "공문 작업실", "기안문·에듀파인 품의·계획서·결과보고·가정통신문·회의록을 AI로 쓰고, 용지에서 바로 고치고, 수정 요청과 점검까지. API가 막히면 요청문을 복사해 Gemini·Claude·ChatGPT로 이어 갑니다."],
-    ["🧰", "파일 도구 · 폴더 정리", "한글 파일 용량 줄이기, PDF 변환, 여러 파일 하나로 합치기. 다운로드·바탕화면에 흩어진 파일은 버튼 하나로 종류별 폴더에 정리하고, 되돌릴 수도 있습니다."],
+    ["🧰", "파일 도구 · 폴더 정리", "한글 파일 용량 줄이기, PDF 변환, 여러 파일 하나로 합치기. 다운로드·바탕화면에 흩어진 파일은 버튼 하나로 업무별·학교별·종류별 폴더에 정리하고, 되돌릴 수도 있습니다."],
     ["📅", "마감·일정·업무", "공문을 붙여 넣으면 마감·일정·업무로 자동 정리. 달력, 반복 일정, 기한 알림."],
     ["🙋", "화면 비서 바이브·비비", "오늘 일정과 마감을 알려 주고, 파일 변환을 도와주는 비서. 켜고 끌 수 있습니다."],
     ["📋", "제출·취합 현황 · 기한 계산", "대상 명단과 받은 파일로 제출·미제출을 자동 표시하고 독촉 문구까지. 공휴일을 뺀 근무일로 기한을 거꾸로 셉니다."],
@@ -8549,13 +8549,12 @@ function out(o) {
     const el = h(`<div class="tidy">
     <div class="tidy-top"${live2.length ? "" : " hidden"}>
       <button class="btn primary big" data-all>🧹 한 번에 정리</button>
-      <span class="muted small">등록한 폴더 ${live2.length}곳에 흩어진 파일을 종류별 폴더로 옮깁니다.</span>
+      <span class="muted small">등록한 폴더 ${live2.length}곳에 흩어진 파일을 아래 정리 방식대로 옮깁니다.</span>
       <span class="grow"></span><button class="btn sm" data-undo hidden></button>
     </div>
     <div class="tidy-folders" data-fl></div>
     <div class="tidy-add"><span class="small muted">${folders.length ? "폴더 더하기" : "정리할 폴더를 한 번만 골라 두면, 다음부터는 버튼 하나로 정리합니다."}</span><div class="row gap wrap" data-add></div></div>
-    <div class="tidy-opts small"><label class="row gap"><input type="checkbox" data-o="by_month"> 종류 폴더 안에서 연-월(예: 2026-12)로 한 번 더 나누기</label>
-      <label class="row gap"><input type="checkbox" data-o="folders"> 흩어진 폴더도 '폴더 모음'에 모으기</label></div>
+    ${tidyWaysHtml(st)}
   </div>`);
     box.appendChild(el);
     const redraw = () => drawTidy(box);
@@ -8573,7 +8572,7 @@ function out(o) {
       $(".tf-path", row2).textContent = f.path;
       $(".muted", row2).textContent = !f.exists ? "폴더를 찾지 못했어요(이름이 바뀌었거나 연결이 끊김)" : f.last ? "마지막 정리 " + f.last.at + " · " + f.last.moved + "개" : "아직 정리한 적 없음";
       $("[data-run]", row2).disabled = $("[data-pv]", row2).disabled = $("[data-open]", row2).disabled = !f.exists;
-      $("[data-run]", row2).onclick = () => guard(() => tidyGo([f], redraw));
+      $("[data-run]", row2).onclick = () => guard(() => tidyGo([f], redraw, false, st));
       $("[data-pv]", row2).onclick = () => guard(() => tidyPreview([f], false));
       $("[data-open]", row2).onclick = () => guard(() => tidyCall("/tidy/open", { id: f.id }));
       $("[data-rm]", row2).onclick = () => guard(async () => {
@@ -8601,13 +8600,28 @@ function out(o) {
     add.appendChild(pk);
     $$("[data-o]", el).forEach((c) => {
       c.checked = !!(st.opts || {})[c.dataset.o];
-      c.onchange = () => guard(() => tidyCall("/tidy/opts", { opts: { [c.dataset.o]: c.checked } }));
+      c.onchange = () => guard(async () => {
+        const r = await tidyCall("/tidy/opts", { opts: { [c.dataset.o]: c.checked } });
+        st.opts = r.opts || st.opts;
+        if (c.dataset.o === "auto" && c.checked) toast("도우미가 켜질 때와 하루 한 번, 받은 지 하루 지난 파일만 옮겨요. 끝나면 비서가 알려 줍니다.", 6e3);
+        if (c.dataset.o === "school" && c.checked) await tidyPushSchools(st, true);
+      });
     });
-    $("[data-all]", el).onclick = () => guard(() => tidyGo(live2, redraw, true));
+    $$("[data-on]", el).forEach((c) => {
+      c.value = String((st.opts || {})[c.dataset.on] ?? c.value);
+      c.onchange = () => guard(async () => {
+        const r = await tidyCall("/tidy/opts", { opts: { [c.dataset.on]: +c.value } });
+        st.opts = r.opts || st.opts;
+      });
+    });
+    const rb = $("[data-rules]", el);
+    if (rb) rb.onclick = () => guard(() => openTidyRules(st, redraw));
+    tidyPushSchools(st, false);
+    $("[data-all]", el).onclick = () => guard(() => tidyGo(live2, redraw, true, st));
     const ub = $("[data-undo]", el);
     if (st.undo) {
       ub.hidden = false;
-      ub.textContent = "↩ 방금 정리 되돌리기 (" + st.undo.name + " · " + st.undo.count + "개)";
+      ub.textContent = (st.undo.auto ? "↩ 자동 정리 되돌리기 (" : "↩ 방금 정리 되돌리기 (") + st.undo.name + " · " + st.undo.count + "개)";
       ub.onclick = () => guard(async () => {
         const r = await tidyCall("/tidy/undo", { run: st.undo.run });
         toast("원래대로 돌려놨어요: " + r.restored + "개" + (r.missing ? " · 찾지 못한 파일 " + r.missing + "개" : ""), 5e3);
@@ -8616,7 +8630,7 @@ function out(o) {
     }
   }
   // 미리보기(처음 정리하는 폴더는 꼭 거칩니다). confirm 이면 [정리 시작]을 눌러야 true
-  async function tidyPreview(folders, confirm) {
+  async function tidyPreview(folders, confirm, archiveOn) {
     const body = h('<div class="tidy-pv"><p class="muted small">확인하는 중…</p></div>');
     const p = openModal({ title: confirm ? "🧹 이렇게 정리할게요" : "미리보기", body, wide: true, buttons: confirm ? [{ label: "취소", value: false }, { label: "🧹 정리 시작", kind: "primary", value: true }] : [{ label: "닫기", value: false }] });
     let html = "", total = 0;
@@ -8631,15 +8645,258 @@ function out(o) {
       total += pv.total;
       html += '<div class="pv-f"><h4>📁 ' + esc(f.name) + ' <small class="muted">' + esc(f.path) + "</small></h4>" + (pv.total ? '<div class="pv-cats">' + pv.cats.map((c) => '<div class="pv-cat"><span>' + c.icon + "</span><b>" + esc(c.name) + "</b><em>" + c.count + "개</em><small>" + esc(c.samples.join(", ")) + (c.count > c.samples.length ? " …" : "") + "</small></div>").join("") + "</div>" : '<p class="muted">옮길 파일이 없어요. 이미 깔끔합니다.</p>') + (pv.skippedCount ? '<p class="muted small">그대로 두는 파일 ' + pv.skippedCount + "개 (숨김·바로 가기·받는 중·방금 바뀐 파일)</p>" : "") + "</div>";
     }
-    body.innerHTML = html + '<p class="muted small">폴더 바로 아래에 흩어진 파일만 옮깁니다. 지우지 않고, 하위 폴더 속은 건드리지 않아요. 같은 이름이 있으면 (2)를 붙이고, 끝난 뒤 [되돌리기]로 원래 자리에 돌려놓을 수 있어요.</p>';
+    body.innerHTML = html + '<p class="muted small">폴더 바로 아래에 흩어진 파일만 옮깁니다. 지우지 않고, 내가 만든 하위 폴더 속은 건드리지 않아요. 같은 이름이 있으면 (2)를 붙이고, 끝난 뒤 [되돌리기]로 원래 자리에 돌려놓을 수 있어요.' + (archiveOn ? " 오래된 파일 보관을 켜 두어, 정리해 둔 폴더 안의 오래된 파일도 같은 구조로 \'보관\' 아래에 옮깁니다." : "") + "</p>";
     const ok = await p;
-    return !!ok && (total > 0 || !confirm ? !!ok : (toast("옮길 파일이 없어요. 이미 깔끔합니다."), false));
+    if (!ok) return false;
+    if (confirm && !total) {
+      toast("옮길 파일이 없어요. 이미 깔끔합니다.");
+      return false;
+    }
+    return true;
   }
-  async function tidyGo(folders, redraw, all) {
+  // 정리 방식이 바뀌었는지 알아보는 표시(바뀐 뒤 첫 정리는 미리보기부터 보여 줍니다)
+  var tidySig = (st) => JSON.stringify([st.opts || {}, st.rules || [], st.schoolCount || 0].map((x) => x && typeof x === "object" && !Array.isArray(x) ? Object.keys(x).sort().filter((k) => k !== "auto" && k !== "auto_min_age_h").map((k) => [k, x[k]]) : x));
+  async function tidyGo(folders, redraw, all, st) {
     if (!folders.length) return;
-    const fresh = folders.filter((f) => !f.last);
-    if (fresh.length && !await tidyPreview(fresh, true)) return;
+    const sig = st ? tidySig(st) : "";
+    let seen = "";
+    try {
+      seen = localStorage.getItem("ad_tidy_sig") || "";
+    } catch (e) {
+    }
+    const need = sig && sig !== seen ? folders : folders.filter((f) => !f.last);
+    if (need.length && !await tidyPreview(need, true, !!(st && st.opts && st.opts.archive))) return;
+    if (st && st.opts && st.opts.school) await tidyPushSchools(st, false);
+    try {
+      if (sig) localStorage.setItem("ad_tidy_sig", sig);
+    } catch (e) {
+    }
     await tidyShow(() => tidyCall("/tidy/run", all ? { all: true } : { id: folders[0].id }), folders.map((f) => f.name).join(" · "));
+    if (redraw) redraw();
+  }
+  // ----- 정리 방식(한 파일은 위에서부터 처음 맞는 곳으로)
+  function tidySchoolNames() {
+    const out = [], seen = /* @__PURE__ */ new Set();
+    for (const c of state.collects || []) for (const t2 of c.targets || []) {
+      const n = String(t2.name || "").trim();
+      if (n && !seen.has(n)) {
+        seen.add(n);
+        out.push(n);
+      }
+    }
+    return out;
+  }
+  var tidySchoolsSent = "";
+  async function tidyPushSchools(st, force) {
+    if (!st || st.v !== 2 || !(st.opts || {}).school) return;
+    const names = tidySchoolNames();
+    const key = names.join("|");
+    if (!force && key === tidySchoolsSent && st.schoolCount === names.length) return;
+    try {
+      const r = await tidyCall("/tidy/schools", { names }, 8e3);
+      tidySchoolsSent = key;
+      st.schoolCount = r.count;
+      const el = document.querySelector("[data-ssum]");
+      if (el) el.textContent = tidySchoolNote(st);
+    } catch (e) {
+    }
+  }
+  var tidySchoolNote = (st) => tidySchoolNames().length ? "제출·취합 명단 " + tidySchoolNames().length + "곳의 이름으로 찾아요 (명단에 없으면 ‘○○초등학교’ 꼴)" : "‘○○초등학교·중학교·고등학교·유치원’ 꼴을 찾아요. 제출·취합에 명단을 넣으면 ‘개성고’ 같은 줄임말도 찾습니다";
+  var tidyRuleNote = (st) => {
+    const rs = st.rules || [];
+    return rs.length ? "규칙 " + rs.length + "개: " + esc(rs.slice(0, 4).map((r) => r.folder).join(", ")) + (rs.length > 4 ? " …" : "") : "아직 규칙이 없어요. 낱말 하나만 넣어도 됩니다(예: 정산 → 정산보고서)";
+  };
+  function tidyWaysHtml(st) {
+    if (st.v !== 2) return `<div class="tidy-opts small"><label class="row gap"><input type="checkbox" data-o="by_month"> 종류 폴더 안에서 연-월(예: 2026-12)로 한 번 더 나누기</label>
+      <label class="row gap"><input type="checkbox" data-o="folders"> 흩어진 폴더도 '폴더 모음'에 모으기</label></div>
+      <p class="muted small">업무별(내 규칙)·학교별·중복 찾기·오래된 파일 보관·자동 정리는 도우미 2.9부터 됩니다. 도우미가 스스로 새 버전으로 바뀌면 여기에 나타나요.</p>`;
+    return `<div class="tidy-ways"><div class="tw-h"><b>정리 방식</b> <span class="muted small">한 파일은 위에서부터 처음 맞는 곳으로 갑니다</span></div>
+      <label class="tw"><input type="checkbox" data-o="dup"><span><b>중복 파일</b> <span class="muted">내용이 같은 파일이 이미 있으면 ‘중복 의심’ 폴더로 (지우지 않아요)</span></span></label>
+      <div class="tw"><input type="checkbox" data-o="rules_on" aria-label="내 규칙"><span><b>내 규칙 · 업무별</b> <span class="muted" data-rsum>${tidyRuleNote(st)}</span></span><button class="btn sm" data-rules>규칙 고치기 · AI 제안</button></div>
+      <label class="tw"><input type="checkbox" data-o="school"><span><b>학교별</b> <span class="muted">이름에 학교명이 있으면 ‘학교별/학교명’ 폴더로 · <span data-ssum>${esc(tidySchoolNote(st))}</span></span></span></label>
+      <div class="tw"><input type="checkbox" checked disabled aria-label="종류별(항상)"><span><b>종류별</b> <span class="muted">나머지는 한글 문서·PDF·엑셀… 폴더로 (항상)</span></span><label class="row gap small"><input type="checkbox" data-o="by_month"> 연-월로 한 번 더</label></div>
+      <div class="tw-h sub"><b>함께 하기</b></div>
+      <div class="tw"><input type="checkbox" data-o="archive" aria-label="오래된 파일 보관"><span><b>오래된 파일 보관</b> <select class="inp sm" data-on="archive_months"><option value="3">3</option><option value="6">6</option><option value="12">12</option><option value="24">24</option></select><span class="muted">개월 넘게 안 바뀐 파일은 같은 구조로 ‘보관’ 아래에</span></span></div>
+      <label class="tw"><input type="checkbox" data-o="folders"><span><b>폴더 모으기</b> <span class="muted">흩어진 폴더도 ‘폴더 모음’에</span></span></label>
+      <label class="tw"><input type="checkbox" data-o="auto"><span><b>자동 정리</b> <span class="muted">도우미가 켜질 때와 하루 한 번, 받은 지 하루 지난 파일만${st.autoLast ? " · 마지막 " + esc(st.autoLast) : ""}</span></span></label>
+    </div>`;
+  }
+  // ----- 내 규칙 고치기(낱말 → 업무 폴더) + AI 제안
+  var TIDY_AI_SYS = "너는 교육청·학교 행정 업무의 파일 정리를 돕는다. 받은 파일 이름 목록을 보고 업무(주제)별로 묶는 규칙을 만든다. 규칙 하나는 파일 이름에 들어 있는 낱말(words, 1~3개)과 그 파일들을 모을 폴더 이름(folder)이다. words는 반드시 목록의 파일 이름에 실제로 들어 있는 글자여야 한다. 파일 종류(한글·PDF·엑셀·사진)나 날짜, 학교 이름으로는 나누지 않는다. 두 개 이상의 파일이 해당하는 규칙만 만들고 많아야 12개. 폴더 이름은 12자 안팎의 명사(예: 정산보고서, 학교운동부, PAPS). 결과는 JSON {\"rules\":[{\"words\":[\"정산\"],\"folder\":\"정산보고서\"}]} 만 출력한다.";
+  var TIDY_AI_SCHEMA = { type: "OBJECT", properties: { rules: { type: "ARRAY", items: { type: "OBJECT", properties: { words: { type: "ARRAY", items: { type: "STRING" } }, folder: { type: "STRING" } }, required: ["words", "folder"] } } }, required: ["rules"] };
+  function tidyParseRules(text2) {
+    const t2 = String(text2 || "");
+    const tryParse = (x) => {
+      try {
+        return JSON.parse(x);
+      } catch (e) {
+        return null;
+      }
+    };
+    let j = tryParse(t2);
+    if (!j) {
+      const a = t2.indexOf("{"), b = t2.lastIndexOf("}");
+      if (a >= 0 && b > a) j = tryParse(t2.slice(a, b + 1));
+    }
+    if (!j) {
+      const a = t2.indexOf("["), b = t2.lastIndexOf("]");
+      if (a >= 0 && b > a) j = tryParse(t2.slice(a, b + 1));
+    }
+    const arr = Array.isArray(j) ? j : j && Array.isArray(j.rules) ? j.rules : [];
+    return arr.map((r) => ({ words: (Array.isArray(r.words) ? r.words : String(r.words || "").split(/[,，/]+/)).map((w) => String(w).trim()).filter(Boolean).slice(0, 4), folder: String(r.folder || "").trim() })).filter((r) => r.words.length);
+  }
+  async function openTidyRules(st, redraw) {
+    let names = [], words = [];
+    const body = h(`<div class="tidy-rules">
+    <p class="muted small">파일 이름에 낱말이 들어 있으면 그 폴더로 보냅니다. <b>위에 있는 규칙이 먼저</b>예요. 낱말은 쉼표로 여러 개 넣을 수 있고, 폴더 이름을 비우면 첫 낱말을 씁니다.</p>
+    <div class="tr-rows" data-rows></div>
+    <div class="row gap wrap"><button class="btn sm" data-add>＋ 규칙 추가</button><span class="grow"></span><span class="muted small" data-cnt></span></div>
+    <div class="tr-sug"><span class="small muted">흩어진 파일 이름에 자주 나오는 낱말 — 누르면 규칙이 됩니다</span><div class="chips" data-sug><span class="muted small">읽는 중…</span></div></div>
+    <div class="tr-ai"><div class="row gap wrap"><button class="btn sm" data-ai>✨ AI로 규칙 제안</button><button class="btn sm ghost" data-req>요청문 복사</button><button class="btn sm ghost" data-paste>다른 AI의 답 붙여넣기</button></div>
+      <p class="muted small" data-ainote>AI에는 <b>파일 이름만</b> 보냅니다(내용은 보내지 않아요). 제안은 바로 적용되지 않고 아래 목록에 들어오니, 확인하고 고친 뒤 [저장]을 누르세요.</p>
+      <div data-pastebox hidden><textarea class="inp" rows="4" placeholder="Gemini·Claude·ChatGPT가 준 답을 그대로 붙여 넣으세요"></textarea><button class="btn sm primary" data-pasteok>이 답으로 규칙 만들기</button></div></div>
+  </div>`);
+    const rowsEl = $("[data-rows]", body), sugEl = $("[data-sug]", body), noteEl = $("[data-ainote]", body);
+    let rows = (st.rules || []).map((r) => ({ words: r.words.join(", "), folder: r.folder, ai: false }));
+    const split = (w) => String(w || "").split(/[,，/]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
+    const counts = () => {
+      const left = names.map((n) => n.replace(/\.[^.]+$/, "").toLowerCase());
+      const taken = new Array(left.length).fill(false);
+      return rows.map((r) => {
+        const ws = split(r.words);
+        let n = 0;
+        if (ws.length) left.forEach((nm, i) => {
+          if (!taken[i] && ws.some((w) => nm.includes(w))) {
+            taken[i] = true;
+            n++;
+          }
+        });
+        return n;
+      });
+    };
+    const draw = () => {
+      rowsEl.innerHTML = "";
+      const cs = counts();
+      if (!rows.length) rowsEl.appendChild(h('<p class="muted small tr-empty">아직 규칙이 없어요. [＋ 규칙 추가]를 누르거나 아래 낱말을 눌러 보세요.</p>'));
+      rows.forEach((r, i) => {
+        const el = h('<div class="tr-row' + (r.ai ? " ai" : "") + '"><input class="inp sm" data-w placeholder="낱말 (예: 정산, 결산)"><span class="tr-arrow">→</span><input class="inp sm" data-f placeholder="폴더 이름 (비우면 첫 낱말)"><span class="tr-n small"></span><button class="icon-btn" data-up title="위로(먼저 적용)">▲</button><button class="icon-btn" data-dn title="아래로">▼</button><button class="icon-btn" data-rm title="지우기">✕</button></div>');
+        $("[data-w]", el).value = r.words;
+        $("[data-f]", el).value = r.folder;
+        $(".tr-n", el).textContent = names.length ? cs[i] + "개 해당" : "";
+        $(".tr-n", el).classList.toggle("zero", names.length > 0 && !cs[i]);
+        $("[data-w]", el).onchange = (e) => {
+          r.words = e.target.value;
+          draw();
+        };
+        $("[data-f]", el).onchange = (e) => {
+          r.folder = e.target.value;
+        };
+        $("[data-up]", el).onclick = () => {
+          if (i > 0) {
+            [rows[i - 1], rows[i]] = [rows[i], rows[i - 1]];
+            draw();
+          }
+        };
+        $("[data-dn]", el).onclick = () => {
+          if (i < rows.length - 1) {
+            [rows[i + 1], rows[i]] = [rows[i], rows[i + 1]];
+            draw();
+          }
+        };
+        $("[data-rm]", el).onclick = () => {
+          rows.splice(i, 1);
+          draw();
+        };
+        rowsEl.appendChild(el);
+      });
+      const used = new Set(rows.flatMap((r) => split(r.words)));
+      const free = words.filter((w) => !used.has(w.word.toLowerCase()));
+      sugEl.innerHTML = "";
+      if (!names.length) sugEl.innerHTML = '<span class="muted small">흩어진 파일이 없어요.</span>';
+      else if (!free.length) sugEl.innerHTML = '<span class="muted small">두 번 넘게 나오는 낱말이 더 없어요.</span>';
+      for (const w of free) {
+        const c = h('<button class="chip"></button>');
+        c.textContent = w.word + " " + w.count;
+        c.onclick = () => {
+          rows.push({ words: w.word, folder: w.word, ai: false });
+          draw();
+        };
+        sugEl.appendChild(c);
+      }
+      $("[data-cnt]", body).textContent = names.length ? "흩어진 파일 " + names.length + "개 가운데 " + cs.reduce((a, b) => a + b, 0) + "개가 규칙에 걸려요" : "";
+    };
+    const addAi = (list2, from) => {
+      const have = new Set(rows.flatMap((r) => split(r.words)));
+      const low = names.map((n) => n.toLowerCase());
+      let n = 0;
+      for (const r of list2) {
+        const ws = r.words.filter((w) => !have.has(w.toLowerCase()) && (!low.length || low.filter((x) => x.includes(w.toLowerCase())).length >= 1));
+        if (!ws.length) continue;
+        ws.forEach((w) => have.add(w.toLowerCase()));
+        rows.push({ words: ws.join(", "), folder: r.folder || ws[0], ai: true });
+        n++;
+      }
+      draw();
+      noteEl.textContent = n ? "✅ " + from + " 규칙 " + n + "개를 아래 목록에 넣었어요(색칠된 줄). 확인하고 고친 뒤 [저장]을 누르세요." : "새로 넣을 규칙이 없었어요(이미 있는 낱말이거나, 파일 이름에 없는 낱말).";
+    };
+    $("[data-add]", body).onclick = () => {
+      rows.push({ words: "", folder: "", ai: false });
+      draw();
+      const ins = $$("[data-w]", rowsEl);
+      if (ins.length) ins[ins.length - 1].focus();
+    };
+    const table2 = {};
+    const reqText = () => TIDY_AI_SYS + "\n\n[파일 이름 목록]\n" + names.slice(0, 300).map((n) => maskKeep(clip(n, 80), table2)).join("\n");
+    $("[data-req]", body).onclick = async () => {
+      if (!names.length) return toast("흩어진 파일이 없어요.");
+      await copyText(reqText());
+      $("[data-pastebox]", body).hidden = false;
+      toast("요청문을 복사했어요. AI 사이트에 붙여 넣고, 받은 답을 아래 칸에 붙여 넣으세요.", 5e3);
+    };
+    $("[data-paste]", body).onclick = () => {
+      const b = $("[data-pastebox]", body);
+      b.hidden = !b.hidden;
+      if (!b.hidden) $("textarea", b).focus();
+    };
+    $("[data-pasteok]", body).onclick = () => {
+      const list2 = tidyParseRules(unmask($("[data-pastebox] textarea", body).value, table2));
+      if (!list2.length) return toast("답에서 규칙을 찾지 못했어요. AI가 준 답 전체를 붙여 넣어 주세요.", 5e3);
+      addAi(list2, "붙여 넣은 답에서");
+      $("[data-pastebox]", body).hidden = true;
+    };
+    $("[data-ai]", body).onclick = async () => {
+      if (!names.length) return toast("흩어진 파일이 없어요.");
+      if (!hasKey()) {
+        await copyText(reqText());
+        $("[data-pastebox]", body).hidden = false;
+        noteEl.textContent = "Gemini 키가 없어 요청문을 복사했어요. AI 사이트에 붙여 넣고, 받은 답을 아래 칸에 붙여 넣으세요.";
+        return;
+      }
+      const btn = $("[data-ai]", body);
+      btn.disabled = true;
+      noteEl.textContent = "✨ AI가 파일 이름을 보고 규칙을 만드는 중…";
+      try {
+        const r = await generate({ system: TIDY_AI_SYS, contents: [{ role: "user", parts: [textPart(names.slice(0, 300).map((n) => maskKeep(clip(n, 80), table2)).join("\n"))] }], json: true, schema: TIDY_AI_SCHEMA, temperature: 0.2, maxTokens: 4096, timeoutMs: 6e4, onNote: (m) => noteEl.textContent = "✨ " + m });
+        addAi(tidyParseRules(unmask(r.text, table2)), "AI가 제안한");
+      } catch (e) {
+        noteEl.textContent = "⚠ " + e.message + " — [요청문 복사]로 AI 사이트에서 해도 됩니다.";
+      }
+      btn.disabled = false;
+    };
+    draw();
+    tidyCall("/tidy/scan", {}, 3e4).then((r) => {
+      names = r.names || [];
+      words = r.words || [];
+      if (body.isConnected) draw();
+    }).catch(() => {
+      if (body.isConnected) sugEl.innerHTML = '<span class="muted small">파일 이름을 읽지 못했어요.</span>';
+    });
+    const ok = await openModal({ title: "📂 내 규칙 · 업무별 정리", body, wide: true, focus: false, buttons: [{ label: "취소", value: null }, { label: "저장", kind: "primary", value: true }] });
+    if (!ok) return;
+    const out = rows.map((r) => ({ words: String(r.words || "").split(/[,，/]+/).map((x) => x.trim()).filter(Boolean), folder: String(r.folder || "").trim() })).filter((r) => r.words.length);
+    const r2 = await tidyCall("/tidy/rules", { rules: out });
+    if (out.length && !(st.opts || {}).rules_on) await tidyCall("/tidy/opts", { opts: { rules_on: true } });
+    toast("규칙 " + (r2.rules || []).length + "개를 저장했어요.");
     if (redraw) redraw();
   }
   // 정리되는 모습을 보여 주는 창: 파일이 종류별 폴더로 차례차례 들어갑니다
@@ -8733,7 +8990,7 @@ function out(o) {
     const live2 = st.on && !st.old && !st.error ? (st.folders || []).filter((f) => f.exists) : [];
     if (live2.length) {
       try {
-        await tidyGo(live2, null, true);
+        await tidyGo(live2, null, true, st);
       } catch (e) {
         toast(e.message, 6e3);
       }

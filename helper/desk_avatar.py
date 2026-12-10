@@ -152,6 +152,13 @@ class Bridge:
                 self.edufine = dict(d["snap"], recvAt=time.time(), ext=d.get("ext") or self.edufine.get("ext"))
         ev = d.get("event")
         if ev and ev.get("title"):
+            if ev.get("kind") == "session":
+                # 로그아웃 알림이 짧은 사이에 되풀이되면 한 번만 보여 줍니다
+                # (예전 알리미는 탭을 두 개 열어 두면 연장한 뒤에도 15초마다 다시 보냈습니다).
+                now = time.time()
+                if now - getattr(self, "_session_alert_at", 0) < 240:
+                    return
+                self._session_alert_at = now
             self.ui.put(("edufine", ev))
 
     def edufine_snap(self):
@@ -742,7 +749,7 @@ class Avatar:
                     finally:
                         job[1]["ev"].set()
                 elif kind == "tidy_done":
-                    self.tidy_done(job[1])
+                    self.tidy_done(job[1], auto=len(job) > 2)
                 elif kind == "fail":
                     self.busy = None
                     msg = job[1].replace("처리하지 못했어요.\n", "")
@@ -1092,15 +1099,16 @@ class Avatar:
             self.card("fail", "이 폴더는 정리할 수 없어요", note=why, sec=8, expr="sorry")
             return
         try:
-            moves, _skip = desk_tidy.plan(path, desk_tidy.conf()["opts"])
+            c = desk_tidy.conf()
+            moves, _skip = desk_tidy.plan(path, c["opts"], rules=c["rules"], schools=c["schools"])
         except Exception as e:
             self.card("fail", "폴더를 읽지 못했어요", note=str(e)[:160], sec=8, expr="sorry")
             return
         if not moves:
             self.card("ok", "이미 깔끔해요!", note="📁 %s 에는 흩어진 파일이 없어요." % name, sec=5, expr="ok")
             return
-        rows = [("%s %s" % (c["icon"], c["name"]), "%d개" % c["count"]) for c in desk_tidy._cats(moves)[:4]]
-        self.card("busy", "📁 %s 정리할까요?" % name, rows, "흩어진 파일 %d개를 종류별 폴더로 옮겨요. 지우지 않고, 되돌릴 수 있어요." % len(moves),
+        rows = [("%s %s" % (x["icon"], x["name"]), "%d개" % x["count"]) for x in desk_tidy._cats(moves, c["rules"])[:4]]
+        self.card("busy", "📁 %s 정리할까요?" % name, rows, "파일 %d개를 폴더로 나눠 옮겨요. 지우지 않고, 되돌릴 수 있어요." % len(moves),
                   "🧹  정리 시작", lambda: self.tidy_run(path), 25, "point")
 
     def tidy_start(self):
@@ -1139,16 +1147,18 @@ class Avatar:
                 self.b.ui.put(("fail", "처리하지 못했어요.\n" + (str(e) or e.__class__.__name__)[:160]))
         threading.Thread(target=work, daemon=True).start()
 
-    def tidy_done(self, runs):
-        self.busy = None
+    def tidy_done(self, runs, auto=False):
+        if not auto:
+            self.busy = None
         total = sum(r.get("total", 0) for r in runs)
         rows = [("📁 " + (r.get("folder") or {}).get("name", "폴더"), desk_tidy.summary_line(r)) for r in runs[:4]]
         first = next((r for r in runs if r.get("total")), None)
         if not total:
-            self.card("ok", "이미 깔끔해요!", rows, "옮길 파일이 없었어요.", sec=6, expr="ok")
+            if not auto:
+                self.card("ok", "이미 깔끔해요!", rows, "옮길 파일이 없었어요.", sec=6, expr="ok")
             return
         self.b.push({"type": "tidied", "total": total})
-        self.card("ok", "🧹 %d개 정리했어요!" % total, rows, "오른쪽 클릭 → [방금 정리 되돌리기]로 돌릴 수 있어요.",
+        self.card("ok", ("🧹 자동 정리: %d개 옮겼어요" if auto else "🧹 %d개 정리했어요!") % total, rows, "오른쪽 클릭 → [방금 정리 되돌리기]로 돌릴 수 있어요.",
                   "📂  폴더 열기", lambda: desk_tidy.open_dir(first["folder"]["path"]), 20, "ok")
 
     def tidy_undo(self):

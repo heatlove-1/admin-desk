@@ -738,3 +738,33 @@ body.phone .stats button { padding: 4px 9px }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important }
 }
+
+/* ---------- v1.2 — 폴더 정리 방식 · 내 규칙 ---------- */
+.tidy-ways { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 10px; display: flex; flex-direction: column; gap: 2px }
+.tw-h { display: flex; align-items: baseline; gap: 8px; margin: 2px 0 4px }
+.tw-h.sub { margin-top: 10px }
+.tw { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 10px; font-size: .92em; cursor: default }
+label.tw { cursor: pointer }
+.tw:hover { background: var(--soft) }
+.tw > input[type=checkbox] { width: 16px; height: 16px; flex: none; accent-color: var(--accent) }
+.tw > span { flex: 1; min-width: 0; word-break: keep-all }
+.tw > span > b { margin-right: 6px }
+.tw select.inp.sm { height: 28px; padding: 0 4px; margin: 0 4px 0 2px }
+.tw .btn.sm { flex: none }
+.tidy-rules { display: flex; flex-direction: column; gap: 12px }
+.tidy-rules > p { margin: 0 }
+.tr-rows { display: flex; flex-direction: column; gap: 6px }
+.tr-row { display: grid; grid-template-columns: minmax(0, 1.1fr) auto minmax(0, 1fr) 76px auto auto auto; align-items: center; gap: 6px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 10px; background: var(--card) }
+.tr-row.ai { background: color-mix(in srgb, var(--accent) 7%, var(--card)); border-color: color-mix(in srgb, var(--accent) 35%, var(--border)) }
+.tr-row .inp { width: 100% }
+.tr-arrow { color: var(--sub) }
+.tr-n { text-align: right; color: var(--accent); font-weight: 700; white-space: nowrap }
+.tr-n.zero { color: var(--sub); font-weight: 400 }
+.tr-empty { margin: 0; padding: 10px 4px }
+.tr-sug .chips { margin: 6px 0 0 }
+.tr-sug .chip { cursor: pointer }
+.tr-ai { border-top: 1px solid var(--border); padding-top: 12px }
+.tr-ai p { margin: 8px 0 0 }
+.tr-ai [data-pastebox] { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start }
+.tr-ai [data-pastebox][hidden] { display: none }
+@media (max-width: 820px) { .tr-row { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto; } .tr-n, .tr-row [data-up], .tr-row [data-dn] { display: none } }

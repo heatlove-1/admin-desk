@@ -30,7 +30,7 @@ import urllib.parse
 import uuid
 from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 
-VERSION = "2.8"
+VERSION = "2.9"
 PORT = 8765
 ALLOWED_ORIGINS = [
     "https://heatlove-1.github.io",
@@ -472,6 +472,12 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, {"ok": True})
             elif p == "/tidy/opts":
                 self._json(200, {"ok": True, "opts": desk_tidy.set_opts(data.get("opts") or {})})
+            elif p == "/tidy/rules":            # 내 규칙(낱말 → 업무 폴더)
+                self._json(200, {"ok": True, "rules": desk_tidy.set_rules(data.get("rules") or [])})
+            elif p == "/tidy/schools":          # 학교별 정리에 쓸 이름(제출·취합 명단)
+                self._json(200, {"ok": True, "count": desk_tidy.set_schools(data.get("names") or [])})
+            elif p == "/tidy/scan":             # 흩어진 파일 이름·자주 나오는 낱말(내용은 읽지 않음)
+                self._json(200, dict(desk_tidy.scan(data.get("ids") or None), ok=True))
             elif p == "/tidy/preview":
                 self._json(200, dict(desk_tidy.preview(data.get("id")), ok=True))
             elif p == "/tidy/run":
@@ -854,6 +860,23 @@ def ext_sync(force=False):
         return {"dir": ext_dir(), "version": remote, "updated": True}
 
 
+def tidy_auto_loop():
+    """자동 정리(켜 둔 사람만): 도우미가 켜지고 조금 뒤, 그리고 날짜가 바뀌면 하루 한 번.
+    받은 지 하루(설정값)가 지난 파일만 옮기고, 끝나면 비서가 알려 줍니다. 되돌리기는 그대로 됩니다."""
+    time.sleep(90)
+    while True:
+        try:
+            if desk_tidy and desk_tidy.auto_due():
+                runs = desk_tidy.run_auto()
+                n = sum(r.get("total", 0) for r in runs)
+                log("자동 폴더 정리: %d곳 · %d개 옮김" % (len(runs), n))
+                if n and BRIDGE and getattr(BRIDGE, "running", False):
+                    BRIDGE.ui.put(("tidy_done", runs, "auto"))
+        except Exception as e:
+            log("자동 폴더 정리 실패: %s" % e)
+        time.sleep(30 * 60)
+
+
 def update_loop():
     time.sleep(40)
     while True:
@@ -959,6 +982,7 @@ def main():
     th = threading.Thread(target=srv.serve_forever, daemon=True)
     th.start()
     threading.Thread(target=update_loop, daemon=True).start()
+    threading.Thread(target=tidy_auto_loop, daemon=True).start()
     try:
         want = "--no-avatar" not in sys.argv and (os.name == "nt" or "--avatar" in sys.argv)
         if want:

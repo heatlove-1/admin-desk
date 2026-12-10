@@ -28,10 +28,11 @@ async function toAD(payload) {
 
 // 지금 현황을 비서에게 보낸다(건수·제목만, 문서 본문 없음)
 async function sendSnapshot() {
-  const s = await chrome.storage.local.get(['counts', 'updatedAt', 'approvals', 'approvalsAt', 'list', 'listAt', 'sessionRemaining', 'sessionAt']);
+  const s = await chrome.storage.local.get(['counts', 'updatedAt', 'approvals', 'approvalsAt', 'list', 'listAt', 'sessions']);
   if (!s.counts && !s.approvals) return;
   const pick = (arr) => (arr || []).slice(0, 10).map((d) => ({ title: d.title, urgent: !!d.urgent, state: d.state || '', at: d.at || '' }));
-  const left = s.sessionRemaining != null && s.sessionAt ? Math.round(s.sessionRemaining - (Date.now() - s.sessionAt) / 1000) : null;
+  const ests = Object.values(liveTabs(s.sessions, Date.now())).map((t) => t.est);
+  const left = ests.length ? Math.round(Math.min(...ests)) : null;
   await toAD({
     snap: {
       counts: s.counts || null,
@@ -39,7 +40,7 @@ async function sendSnapshot() {
       stale: !s.updatedAt || Date.now() - s.updatedAt > STALE_MS,
       approvals: pick(s.approvals),
       progress: pick(s.list),
-      sessionLeft: Date.now() - (s.sessionAt || 0) < 3 * 60 * 1000 ? left : null
+      sessionLeft: left
     }
   });
 }
@@ -58,36 +59,96 @@ async function notify(id, title, message, opts = {}) {
 }
 
 // ---- 로그인 유지 시간 알림 (알림만 보내고, 연장은 사용자가 직접 누른다) ----
+// 탭마다(프레임마다) 남은 시간을 따로 기억한다.
+//  · 에듀파인·업무포털 탭을 여러 개 열어 두면 탭마다 시계가 따로 줄어든다. 한 탭에서 [연장]을 눌러도 다른 탭의 시계는 그대로다.
+//  · 예전(1.8.0까지)에는 '마지막에 온 값' 하나만 봐서, 연장한 탭(50분)과 안 한 탭(3분)이 번갈아 보고할 때마다
+//    "연장됨 → 다시 임박"으로 보고 알림을 되풀이했다. 이제 탭마다 한 번만 알리고, 어느 쪽 시계인지 말해 준다.
 const DEFAULT_WARN_MIN = 5;
 const SESSION_STALE_MS = 3 * 60 * 1000;
+const FROZEN_MS = 150 * 1000; // 이만큼 값이 그대로면 줄어드는 시계가 아니라 멈춘 글자로 본다(뒤에 있는 탭은 1분에 한 번만 바뀜)
+const siteOf = (host) => (/eduptl\.kr$/.test(host || '') ? '업무포털' : 'K-에듀파인');
 
-async function checkSession() {
-  const s = await chrome.storage.local.get([
-    'sessionRemaining',
-    'sessionAt',
-    'sessionWarnMin',
-    'sessionNotified'
-  ]);
-  if (s.sessionRemaining == null || !s.sessionAt) return;
-  if (Date.now() - s.sessionAt > SESSION_STALE_MS) return; // 에듀파인 탭에서 값이 안 오면 판단하지 않음
-  const warnMin = s.sessionWarnMin || DEFAULT_WARN_MIN;
-  const est = s.sessionRemaining - (Date.now() - s.sessionAt) / 1000;
-  if (est > warnMin * 60) {
-    if (s.sessionNotified) await chrome.storage.local.set({ sessionNotified: false }); // 연장됨 → 다음 알림 준비
-    return;
+// 지금 살아 있는 시계를 탭별로 모은다 → { 탭id: { est(남은 초), host } }
+function liveTabs(sessions, now) {
+  const tabs = {};
+  for (const e of Object.values(sessions || {})) {
+    if (now - e.at > SESSION_STALE_MS) continue; // 닫혔거나 다른 화면으로 간 탭
+    if (!e.moved || now - e.since >= FROZEN_MS) continue; // 줄어드는 것을 한 번도 못 봤거나 멈춘 값
+    const est = e.remaining - (now - e.at) / 1000;
+    if (!tabs[e.tabId] || est > tabs[e.tabId].est) tabs[e.tabId] = { est, host: e.host };
   }
-  if (est > 0 && !s.sessionNotified) {
-    await chrome.storage.local.set({ sessionNotified: true });
-    const mins = Math.max(1, Math.ceil(est / 60));
-    notify('session-' + Date.now(), `에듀파인 로그아웃 약 ${mins}분 전`, '화면 위의 "연장" 버튼을 눌러 주세요.', { kind: 'session', sticky: true });
-  }
+  return tabs;
 }
 
-chrome.runtime.onMessage.addListener(async (msg) => {
+let sessQ = Promise.resolve(); // 여러 프레임이 거의 동시에 보고해도 기록이 섞이지 않게 차례로 처리
+function saveSession(msg, sender) {
+  sessQ = sessQ.then(async () => {
+    await chrome.storage.local.set({ sessionRemaining: msg.remaining, sessionAt: msg.at }); // 팝업 표시용
+    const tab = sender && sender.tab;
+    if (!tab) return; // 팝업이 읽어 보낸 값은 알림 판단에 쓰지 않는다
+    let host = '';
+    try { host = new URL(sender.url || '').hostname; } catch (e) { /* 무시 */ }
+    if (!host) { try { host = new URL(tab.url || '').hostname; } catch (e) { /* 무시 */ } }
+    const { sessions = {} } = await chrome.storage.local.get('sessions');
+    const key = tab.id + ':' + (sender.frameId || 0);
+    const prev = sessions[key];
+    const same = !!prev && prev.remaining === msg.remaining;
+    sessions[key] = { tabId: tab.id, host, remaining: msg.remaining, at: msg.at, since: same ? prev.since : msg.at, moved: prev ? prev.moved || !same : false };
+    for (const k of Object.keys(sessions)) if (msg.at - sessions[k].at > SESSION_STALE_MS) delete sessions[k];
+    await chrome.storage.local.set({ sessions });
+  }).catch(() => {});
+  return sessQ;
+}
+
+function checkSession() {
+  sessQ = sessQ.then(async () => {
+    const s = await chrome.storage.local.get(['sessions', 'sessionWarnMin', 'sessionNotifiedTabs']);
+    const warn = (s.sessionWarnMin || DEFAULT_WARN_MIN) * 60;
+    const tabs = liveTabs(s.sessions, Date.now());
+    const notified = s.sessionNotifiedTabs || {};
+    let changed = false, low = null;
+    for (const [id, t] of Object.entries(tabs)) {
+      if (t.est > warn) { // 넉넉함(연장됨) → 이 탭의 다음 알림 준비
+        if (notified[id]) { delete notified[id]; changed = true; }
+        continue;
+      }
+      if (t.est > 0 && !notified[id]) {
+        notified[id] = true;
+        changed = true;
+        if (!low || t.est < low.est) low = { id, est: t.est, host: t.host };
+      }
+    }
+    for (const id of Object.keys(notified)) if (!tabs[id]) { delete notified[id]; changed = true; } // 닫힌 탭
+    if (changed) await chrome.storage.local.set({ sessionNotifiedTabs: notified });
+    if (!low) return;
+    const site = siteOf(low.host);
+    const mins = Math.max(1, Math.ceil(low.est / 60));
+    const otherOk = Object.entries(tabs).some(([id, t]) => id !== low.id && siteOf(t.host) === site && t.est > warn);
+    if (otherOk) {
+      notify('session-' + Date.now(), `${site} 다른 탭이 약 ${mins}분 뒤 로그아웃돼요`, '연장한 탭 말고, 열어 둔 다른 탭의 시간이 얼마 안 남았어요. 그 탭에서 "연장"을 누르거나, 안 쓰는 탭이면 닫아 주세요.', { kind: 'session', sticky: true });
+    } else {
+      notify('session-' + Date.now(), `${site} 로그아웃 약 ${mins}분 전`, '화면 위의 "연장" 버튼을 눌러 주세요.', { kind: 'session', sticky: true });
+    }
+  }).catch(() => {});
+  return sessQ;
+}
+
+// 탭을 닫으면 그 탭의 시계 기록도 지운다
+chrome.tabs.onRemoved.addListener((tabId) => {
+  sessQ = sessQ.then(async () => {
+    const s = await chrome.storage.local.get(['sessions', 'sessionNotifiedTabs']);
+    const sessions = s.sessions || {}, notified = s.sessionNotifiedTabs || {};
+    for (const k of Object.keys(sessions)) if (sessions[k].tabId === tabId) delete sessions[k];
+    delete notified[tabId];
+    await chrome.storage.local.set({ sessions, sessionNotifiedTabs: notified });
+  }).catch(() => {});
+});
+
+chrome.runtime.onMessage.addListener(async (msg, sender) => {
   if (!msg) return;
 
   if (msg.type === 'session') {
-    await chrome.storage.local.set({ sessionRemaining: msg.remaining, sessionAt: msg.at });
+    await saveSession(msg, sender);
     await checkSession();
     return;
   }
@@ -172,7 +233,7 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
 // 설치·갱신 시 이미 열려 있던 에듀파인 탭에도 읽기 스크립트를 붙인다. (새로고침 불필요)
 async function injectIntoOpenTabs() {
   try {
-    const tabs = await chrome.tabs.query({ url: 'https://klef.pen.go.kr/*' });
+    const tabs = await chrome.tabs.query({ url: ['https://klef.pen.go.kr/*', 'https://*.eduptl.kr/*'] });
     for (const tab of tabs) {
       await chrome.scripting
         .executeScript({ target: { tabId: tab.id, allFrames: true }, files: ['content.js'] })

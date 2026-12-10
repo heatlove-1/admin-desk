@@ -25,6 +25,125 @@ function readInPage() {
     }
   }
 
+  // 업무포털(○○.eduptl.kr) 첫 화면의 "K-에듀파인 전자결재 현황"(건수)과 "K-에듀파인 문서함 > 결재대기"(제목) 칸을 읽는다.
+  function readPortal() {
+    if (!/eduptl\.kr$/.test(location.hostname)) return null;
+    const norm = (s) => (s || '').replace(/\s+/g, '');
+    const out = { counts: null, approvals: null };
+    const leaf = (t) => Array.from(document.querySelectorAll('h1,h2,h3,h4,h5,strong,b,p,span,a,div,li,button'))
+      .filter((e) => norm(e.textContent) === t);
+    const climb = (el, ok, max = 10) => { for (let i = 0; el && i < max; i++, el = el.parentElement) if (ok(el)) return el; return null; };
+    // 1) 건수
+    for (const h of leaf('K-에듀파인전자결재현황')) {
+      const box = climb(h, (e) => /발송대기/.test(e.textContent) && /메일/.test(e.textContent));
+      if (!box) continue;
+      const t = box.innerText.replace(/\s+/g, ' ');
+      const num = (re) => { const m = re.exec(t); return m ? Number(m[1]) : null; };
+      const a = /결재\s*\(긴급\)\s*(\d+)\s*\(\s*(\d+)\s*\)/.exec(t);
+      const progress = num(/문서진행\s*(\d+)/), outbox = num(/발송대기\s*(\d+)/), mail = num(/메일\s*(\d+)/);
+      if (progress != null && outbox != null) {
+        out.counts = { progress, outbox, mail: mail || 0 };
+        if (a) { out.counts.approval = Number(a[1]); out.counts.urgent = Number(a[2]); }
+      }
+      break;
+    }
+    // 2) 결재대기 제목 목록 (문서함 칸의 "결재대기" 탭이 선택돼 있을 때만)
+    const TABS = ['결재대기', '공람대기', '공문게시'];
+    for (const tab of leaf('결재대기')) {
+      if (tab.querySelector('*')) continue; // 글자만 든 가장 안쪽 칸으로 비교
+      const box = climb(tab, (e) => { const t = norm(e.textContent); return t.includes('공람대기') && (t.includes('새로고침') || t.includes('문서함')); });
+      if (!box || norm(box.textContent).includes('공지사항')) continue;
+      // 선택된 탭은 다른 탭과 모양(색·굵기·class)이 다르다
+      const style = (e) => { const cs = getComputedStyle(e); return cs.color + cs.fontWeight + e.className + (e.parentElement ? e.parentElement.className : '') + (e.getAttribute('aria-selected') || ''); };
+      const others = TABS.slice(1).map((n) => Array.from(box.querySelectorAll('*')).find((e) => norm(e.textContent) === n && !e.querySelector('*'))).filter(Boolean);
+      if (others.length && others.some((o) => style(o) === style(tab))) continue; // 다른 탭이 선택돼 있음
+      const seen = new Set(), items = [];
+      const rows = Array.from(box.querySelectorAll('li, tr')).filter((r) => r.getClientRects().length);
+      const cand = rows.length ? rows : Array.from(box.querySelectorAll('a')).filter((r) => r.getClientRects().length);
+      for (const r of cand) {
+        const t = norm(r.textContent);
+        if (t.length < 6 || TABS.some((n) => t === n || t.startsWith(n + '공')) || /새로고침|교육안내/.test(t) && t.length < 30) continue;
+        if (r.querySelector('li, tr')) continue;
+        const a = r.tagName === 'A' ? r : r.querySelector('a');
+        const leaves = Array.from(r.querySelectorAll('*')).filter((e) => !e.children.length).map((e) => e.textContent.replace(/\s+/g, ' ').trim()).filter(Boolean);
+        let title = (a && (a.getAttribute('title') || a.textContent)) || leaves.sort((x, y) => y.length - x.length)[0] || '';
+        title = title.replace(/\s+/g, ' ').trim();
+        if (!title || title.length < 4 || seen.has(title)) continue;
+        seen.add(title);
+        const all = Array.from(r.querySelectorAll('*')).filter((e) => !e.children.length).map((e) => e.textContent.replace(/\s+/g, ' ').trim()).filter(Boolean);
+        const who = all.filter((x) => x !== title && x.length <= 6 && /^[가-힣]{2,5}$/.test(x)).pop() || '';
+        items.push({ title, dept: who, at: '', state: '', no: '', urgent: /긴급/.test(r.innerHTML) });
+      }
+      out.approvals = items;
+      break;
+    }
+    return out.counts || out.approvals ? out : null;
+  }
+
+  // K-에듀파인 화면(넥사크로)은 <table>이 아니라 id가 "…grd.body.gridrow_0.cell_0_2" 꼴인 칸들로 그려진다.
+  // 그 칸 id를 따라 머리줄·본문을 읽고, 그 표가 들어 있는 화면의 버튼 글자로 어떤 목록인지 구분한다.
+  function readNexa(kind) {
+    const norm = (s) => (s || '').replace(/\s+/g, '');
+    const grids = {};
+    for (const el of document.querySelectorAll('[id*="gridrow_"]')) {
+      const m = /^(.*)\.(head|body)\.gridrow_(-?\d+)\.cell_(-?\d+)_(\d+)$/.exec(el.id);
+      if (!m) continue;
+      const g = grids[m[1]] || (grids[m[1]] = { id: m[1], head: {}, rows: {} });
+      const col = Number(m[5]);
+      if (m[2] === 'head') {
+        const t = norm(el.textContent);
+        if (t) g.head[col] = t;
+      } else {
+        const r = Number(m[3]);
+        (g.rows[r] || (g.rows[r] = {}))[col] = el;
+      }
+    }
+    const pick = (g, ...names) => {
+      for (const n of names) for (const c in g.head) if (g.head[c] === n) return Number(c);
+      for (const n of names) for (const c in g.head) if (g.head[c].includes(n)) return Number(c);
+      return -1;
+    };
+    // 표가 들어 있는 화면(form)의 글자
+    const formText = (g) => {
+      let id = g.id;
+      for (let i = 0; i < 6; i++) {
+        const k = id.lastIndexOf('.form');
+        if (k < 0) break;
+        id = id.slice(0, k + 5);
+        const el = document.getElementById(id);
+        const t = el ? norm(el.textContent) : '';
+        if (t.includes('일괄결재') || t.includes('결재경로변경') || t.includes('연속결재') || t.includes('회수')) return t;
+        id = id.slice(0, k);
+      }
+      return '';
+    };
+    let best = null;
+    for (const g of Object.values(grids)) {
+      const iTitle = pick(g, '제목'), iAt = pick(g, '기안일시', '기안일', '접수일시', '발송일시');
+      if (iTitle < 0 || iAt < 0) continue;
+      const iState = pick(g, '진행상태');
+      const ft = formText(g);
+      const isApproval = ft.includes('일괄결재') || ft.includes('연속결재');
+      const isProgress = iState >= 0 || ft.includes('결재경로변경');
+      if (kind === 'approvals' ? !(isApproval && !isProgress) : !isProgress) continue;
+      const txt = (el) => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
+      const iDept = pick(g, '기안(발송)부서', '기안부서', '발송부서', '부서'), iNo = pick(g, '문서번호');
+      const items = [];
+      for (const r of Object.keys(g.rows).map(Number).sort((a, b) => a - b)) {
+        const row = g.rows[r];
+        const title = txt(row[iTitle]);
+        if (!title) continue;
+        const all = Object.values(row).map((e) => e.innerHTML).join(' ');
+        items.push({
+          title, dept: txt(row[iDept]), at: txt(row[iAt]), state: iState >= 0 ? txt(row[iState]) : '', no: txt(row[iNo]),
+          urgent: /긴급|urgent|emergency/i.test(all)
+        });
+      }
+      if (!best || items.length > best.length) best = items;
+    }
+    return best;
+  }
+
   function readTable(needState) {
     // 머리줄(제목·기안일시 칸)을 표 어디서든 찾고, 칸 합치기(colspan)·머리/본문이 나뉜 표도 읽는다.
     const norm = (s) => (s || '').replace(/\s+/g, '');
@@ -85,15 +204,21 @@ function readInPage() {
   }
 
   // 표가 있는 프레임에는 화면 제목이 없어서, 화면 전용 버튼으로 어떤 화면인지 구분한다.
-  if (text.includes('회수') && text.includes('결재경로변경')) out.list = readTable(true);
-  if (text.includes('일괄결재') && text.includes('연속결재')) out.approvals = readTable(false);
+  const pt = readPortal();
+  if (pt) return { counts: pt.counts, list: null, approvals: pt.approvals, remaining: null };
+  out.list = readNexa('progress');
+  out.approvals = readNexa('approvals');
+  if (!out.list && text.includes('회수') && text.includes('결재경로변경')) out.list = readTable(true);
+  if (!out.approvals && text.includes('일괄결재') && text.includes('연속결재')) out.approvals = readTable(false);
   return out;
 }
 
+const EDU_TABS = ['https://klef.pen.go.kr/*', 'https://*.eduptl.kr/*'];
 async function readNow() {
-  const tabs = await chrome.tabs.query({ url: 'https://klef.pen.go.kr/*' });
-  if (!tabs.length) return { error: '에듀파인 탭(klef.pen.go.kr)을 찾지 못했어요. 에듀파인을 열고 로그인해 주세요.' };
+  const tabs = await chrome.tabs.query({ url: EDU_TABS });
+  if (!tabs.length) return { error: '에듀파인(klef.pen.go.kr)이나 업무포털 탭을 찾지 못했어요. 열고 로그인해 주세요.' };
   let lastErr = '';
+  const acc = { counts: null, list: null, approvals: null, remaining: null };
   for (const tab of tabs) {
     try {
       const results = await chrome.scripting.executeScript({
@@ -106,13 +231,15 @@ async function readNow() {
       const counts = pick('counts');
       const list = pick('list');
       const approvals = pick('approvals');
-      if (counts || list || approvals) {
-        return { counts, list, approvals, remaining: rem ? rem.remaining : null };
-      }
+      acc.counts = acc.counts || counts;
+      acc.list = acc.list || list;
+      acc.approvals = acc.approvals || approvals;
+      if (rem && acc.remaining == null) acc.remaining = rem.remaining;
     } catch (e) {
       lastErr = e && e.message ? e.message : String(e);
     }
   }
+  if (acc.counts || acc.list || acc.approvals) return acc;
   return {
     error: lastErr
       ? '에듀파인 탭에 접근하지 못했어요. (' + lastErr + ')'
@@ -191,13 +318,13 @@ function renderList(kind, list, at) {
     item.append(t, m);
     box.append(item);
   }
-  notes[kind] = `목록은 "${SCREEN[kind]}" 화면을 열었을 때 갱신돼요. (마지막 갱신 ${fmt(at)})`;
+  notes[kind] = (kind === 'approvals' ? '목록은 업무포털 첫 화면이나 에듀파인 "결재대기" 화면이 열려 있을 때 갱신돼요.' : `목록은 "${SCREEN[kind]}" 화면을 열었을 때 갱신돼요.`) + ` (마지막 갱신 ${fmt(at)})`;
   // 위의 숫자(지금)와 목록 건수(마지막으로 연 때)가 다르면 목록이 오래된 것
   const want = curCounts ? (kind === 'approvals' ? curCounts.approval : curCounts.progress) : null;
   stale[kind] = want != null && want !== list.length;
   if (stale[kind]) {
     notes[kind] = `⚠ 지금 ${SCREEN[kind]}는 ${want}건인데, 목록은 ${fmt(at)}에 본 ${list.length}건이에요. ` +
-      `에듀파인에서 "${SCREEN[kind]}" 화면을 한 번 열면 목록이 새로 채워져요.`;
+      (kind === 'approvals' ? '업무포털 첫 화면을 열어 두거나 에듀파인 "결재대기" 화면을 열면 목록이 채워져요.' : `에듀파인에서 "${SCREEN[kind]}" 화면을 한 번 열면 목록이 새로 채워져요.`);
     box.style.opacity = '0.55';
   } else {
     box.style.opacity = '';
@@ -231,7 +358,7 @@ function showTab(kind) {
   warnSel.value = String(stored.sessionWarnMin || 5);
   warnSel.addEventListener('change', () => {
     // 알림 시점을 바꾸면 이번 로그인 구간에서 다시 알림을 받을 수 있게 초기화한다.
-    chrome.storage.local.set({ sessionWarnMin: Number(warnSel.value), sessionNotified: false });
+    chrome.storage.local.set({ sessionWarnMin: Number(warnSel.value), sessionNotifiedTabs: {} });
   });
   document.getElementById('tab-approvals').addEventListener('click', () => showTab('approvals'));
   document.getElementById('tab-progress').addEventListener('click', () => showTab('progress'));
@@ -301,7 +428,37 @@ function diagInPage() {
       thead: !!t.tHead, cls: String(t.className || '').slice(0, 40)
     };
   }).filter((t) => t.rows);
+  const nexa = {};
+  for (const el of document.querySelectorAll('[id*="gridrow_"]')) {
+    const m = /^(.*)\.(head|body)\.gridrow_(-?\d+)\.cell_(-?\d+)_(\d+)$/.exec(el.id);
+    if (!m) continue;
+    const key = m[1].split('.').slice(-4).join('.');
+    const g = nexa[key] || (nexa[key] = { head: [], rows: 0, f: '' });
+    if (m[2] === 'head') { const t = norm(el.textContent); if (t && !g.head.includes(t)) g.head.push(t.slice(0, 10)); }
+    else if (Number(m[5]) === 0) g.rows++;
+  }
+  for (const k in nexa) {
+    const full = Array.from(document.querySelectorAll('[id*="gridrow_"]')).find((e) => e.id.includes(k));
+    let ft = '', id = full ? full.id : '';
+    for (let i = 0; i < 6 && id.lastIndexOf('.form') >= 0; i++) {
+      const k = id.lastIndexOf('.form');
+      const fe = document.getElementById(id.slice(0, k + 5));
+      ft += fe ? norm(fe.textContent).slice(0, 20000) : '';
+      id = id.slice(0, k);
+    }
+    nexa[k].f = ['일괄결재', '연속결재', '결재경로변경', '회수'].filter((w) => ft.includes(w)).join(',');
+  }
+  const sample = Array.from(document.querySelectorAll('[id*="gridrow_"]')).slice(0, 3).map((e) => e.id.split('.').slice(-5).join('.'));
+  let portal = null;
+  if (/eduptl\.kr$/.test(location.hostname)) {
+    const tab = Array.from(document.querySelectorAll('*')).find((e) => norm(e.textContent) === '결재대기' && !e.querySelector('*'));
+    let b = tab;
+    for (let i = 0; b && i < 10; i++, b = b.parentElement) { const t = norm(b.textContent); if (t.includes('공람대기') && (t.includes('새로고침') || t.includes('문서함'))) break; }
+    const desc = (e) => e ? e.tagName.toLowerCase() + (e.id ? '#' + e.id : '') + (e.className && typeof e.className === 'string' ? '.' + e.className.trim().split(/\s+/).join('.') : '') : null;
+    portal = { tab: desc(tab), tabParent: desc(tab && tab.parentElement), box: desc(b), li: b ? b.querySelectorAll('li').length : 0, tr: b ? b.querySelectorAll('tr').length : 0, a: b ? b.querySelectorAll('a').length : 0 };
+  }
   return {
+    portal, nexa, sample,
     path: location.pathname.slice(0, 60),
     keys: ['일괄결재', '연속결재', '회수', '결재경로변경', '결재대기', '문서진행'].filter((k) => text.includes(k)),
     grids: document.querySelectorAll('[role=grid],[class*=grid],[class*=Grid]').length,
@@ -313,11 +470,15 @@ function diagInPage() {
   if (!btn) return;
   btn.addEventListener('click', async () => {
     try {
-      const tabs = await chrome.tabs.query({ url: 'https://klef.pen.go.kr/*' });
+      const tabs = await chrome.tabs.query({ url: EDU_TABS });
       const out = [];
       for (const tab of tabs) {
         const rs = await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, func: diagInPage });
-        out.push(rs.map((r) => r.result));
+        const rd = await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, func: readInPage }).catch(() => []);
+        out.push(rs.map((r, i) => {
+          const x = rd[i] && rd[i].result;
+          return Object.assign({}, r.result, { read: x ? { counts: x.counts, approvals: x.approvals ? x.approvals.length : null, list: x.list ? x.list.length : null } : null });
+        }));
       }
       await navigator.clipboard.writeText(JSON.stringify({ v: chrome.runtime.getManifest().version, frames: out }));
       btn.textContent = '✅ 복사했어요. Claude에게 붙여 넣어 주세요.';
