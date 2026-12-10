@@ -346,8 +346,8 @@
         name: "AD",
         sub: "Admin Desk",
         tagline: "교육행정 업무 데스크 · 행정직·관리직용",
-        version: "1.2",
-        build: "1210.1400",
+        version: "1.3",
+        build: "1210.1500",
         // 묶을 때 날짜·시각이 들어갑니다(새 버전이 적용됐는지 확인용)
         credit: "Made by SmartVibe",
         maker: "SmartVibe",
@@ -1783,9 +1783,10 @@
     if (e === "hwpx") return "hwpx";
     if (e === "pdf") return "pdf";
     if (IMG.includes(e)) return "img";
+    if (e === "xlsx" || e === "xlsm" || e === "csv") return "xls";
     return "etc";
   }
-  var TYPE_LABEL = { hwp: "한글(HWP)", hwpx: "한글(HWPX)", pdf: "PDF", img: "이미지", etc: "기타" };
+  var TYPE_LABEL = { hwp: "한글(HWP)", hwpx: "한글(HWPX)", pdf: "PDF", img: "이미지", xls: "엑셀", etc: "기타" };
   function actionsFor(files2) {
     const ts = files2.map(ftype);
     const all = (t2) => ts.every((x) => t2.includes(x));
@@ -1801,9 +1802,16 @@
     if (files2.length >= 2 && all(["hwp", "hwpx"]) && any(["hwp"])) out.push({ key: "mergeHwp", icon: "🧩", label: "한글 파일 하나로 합치기", desc: "한글 도우미가 쪽 나눔으로 이어 붙입니다", need: true });
     if (files2.length >= 2 && all(["hwp", "hwpx", "pdf", "img"]) && any(["hwp", "hwpx"]) && any(["pdf", "img"])) out.push({ key: "mergeMixed", icon: "📚", label: "모두 PDF로 바꿔 하나로 합치기", desc: "한글은 PDF로 바꾼 뒤 PDF·이미지와 합칩니다 (한글 도우미 필요)", need: true });
     if (any(["hwp"])) out.push({ key: "toHwpx", icon: "🔁", label: "HWP → HWPX 변환", desc: "한글 도우미 필요", need: true });
+    if (files2.filter((f) => ftype(f) === "xls").length >= 2) out.push({ key: "xlsMerge", icon: "📊", label: "엑셀 하나로 취합", desc: "같은 양식 엑셀·CSV의 자료 줄을 한 시트로 모으고 학교명 열을 붙입니다" });
+    if (liveCollects().length) out.push({ key: "toCollect", icon: "📋", label: "제출·취합 현황에 체크", desc: "파일 이름의 학교명을 찾아 제출로 표시합니다" });
     out.push({ key: "rename", icon: "🗂", label: "파일 이름 일괄 정리", desc: "학교명을 찾아 01_학교명_문서명 으로 바꾸고 가나다순 zip" });
     if (any(["img"])) out.push({ key: "imgShrink", icon: "🖼", label: "이미지 용량 줄이기", desc: "긴 변 " + state.settings.compressMaxSide + "px · JPG 로 저장" });
-    if (any(["hwp", "hwpx", "pdf", "img", "etc"])) out.push({ key: "toGongmun", icon: "📄", label: "공문 작성 참고 자료로 보내기", desc: "[공문 작성] 화면의 참고 자료에 넣습니다" });
+    if (any(["img"])) out.push({ key: "photoSheet", icon: "📸", label: "사진대지 만들기", desc: "A4 한 쪽에 2·4·6장씩 앉히고 설명을 붙여 PDF로" });
+    if (any(["pdf"])) out.push({ key: "pdfToImg", icon: "🌄", label: "PDF → 이미지", desc: "쪽마다 JPG·PNG로 뽑습니다" });
+    if (files2.some(canPrivScan)) out.push({ key: "privacy", icon: "🔎", label: "보내기 전 개인정보 점검", desc: "주민번호·휴대전화·계좌·전자우편 등을 찾아 위치를 알려 줍니다(찾기만 해요)" });
+    out.push({ key: "attachList", icon: "🧾", label: "붙임 목록 만들기", desc: "「붙임  1. ○○ 1부.」 꼴로 만들어 복사합니다" });
+    if (any(["pdf"])) out.push({ key: "pdfLock", icon: "🔒", label: "PDF 암호 걸기·풀기", desc: "내 PC의 AD 도우미가 처리합니다", need: true });
+    if (any(["hwp", "hwpx", "pdf", "img", "xls", "etc"])) out.push({ key: "toGongmun", icon: "📄", label: "공문 작성 참고 자료로 보내기", desc: "[공문 작성] 화면의 참고 자료에 넣습니다" });
     if (all(["img"])) out.push({ key: "toMemo", icon: "📝", label: "메모로 저장", desc: "사진 메모로 등록합니다" });
     return out;
   }
@@ -2159,6 +2167,40 @@
       await outputs(outs);
       return;
     }
+    if (key === "xlsMerge") {
+      note("");
+      await openXlsMerge(files2.filter((f) => ftype(f) === "xls"));
+      return;
+    }
+    if (key === "toCollect") {
+      note("");
+      await sendToCollect(files2);
+      return;
+    }
+    if (key === "privacy") {
+      await runPrivacy(files2, note);
+      return;
+    }
+    if (key === "photoSheet") {
+      note("");
+      await openPhotoSheet(files2.filter((f) => ftype(f) === "img"));
+      return;
+    }
+    if (key === "pdfToImg") {
+      note("");
+      await openPdfToImg(files2.filter((f) => ftype(f) === "pdf"));
+      return;
+    }
+    if (key === "attachList") {
+      note("");
+      await openAttachList(files2);
+      return;
+    }
+    if (key === "pdfLock") {
+      note("");
+      await openPdfLock(files2.filter((f) => ftype(f) === "pdf"));
+      return;
+    }
     if (key === "rename") {
       const { openRename: openRename2 } = await Promise.resolve().then(() => (init_renamer(), renamer_exports));
       await openRename2(files2, { onMerge: (fs) => openFileActions(fs) });
@@ -2184,20 +2226,39 @@
   function renderFileTools(root3) {
     root3.innerHTML = "";
     const el = h(`<div class="page">
-    <div class="page-head"><h2>🧰 파일 도구</h2><p class="muted">한글 용량 줄이기 · PDF 변환 · 파일 합치기 · 폴더 정리. 화면 오른쪽 아래 비서에 파일을 끌어 놓아도 됩니다.</p></div>
-    <div class="drop big" tabindex="0"><div class="drop-icon">📂</div><b>여기에 파일을 끌어 놓거나 눌러서 고르세요</b><span class="muted small">HWP · HWPX · PDF · 이미지 (여러 개 가능)</span></div>
+    <div class="page-head"><h2>🧰 파일 도구</h2><p class="muted">폴더 정리 · 엑셀 취합 · 개인정보 점검 · 사진대지 · 용량 줄이기 · 합치기. 화면 오른쪽 아래 비서에 파일을 끌어 놓아도 됩니다.</p></div>
+    <div class="drop big" tabindex="0"><div class="drop-icon">📂</div><b>여기에 파일을 끌어 놓거나 눌러서 고르세요</b><span class="muted small">한글 · PDF · 엑셀 · 사진 (여러 개 가능) — 놓으면 그 파일로 할 수 있는 일을 보여 줍니다</span></div>
     <div class="card tidy-card" data-tidycard><h3>🧹 폴더 정리 <small class="muted">다운로드·바탕화면·D드라이브에 흩어진 파일을 업무별·학교별·종류별 폴더로</small></h3>
       <p class="muted small">버튼 하나로 정리합니다. 지우지 않고, 내가 만든 하위 폴더 속은 건드리지 않으며, [되돌리기]로 원래 자리에 돌려놓을 수 있어요. 옮기는 일은 내 PC의 AD 도우미가 합니다(파일이 인터넷으로 나가지 않아요).</p>
       <div data-tidy></div></div>
-    <div class="grid3">
-      <div class="card"><h3>🗜 한글 용량 줄이기</h3><p class="muted small">문서 속 사진만 줄이고 글·표·서식은 그대로 둡니다. <b>목표 용량</b>을 정하면 그 안에 들어올 때까지 단계적으로 더 줄입니다. HWPX는 브라우저에서 바로, HWP는 한글 도우미를 거칩니다.</p>
+    <div class="tools-wrap">
+    <div class="card tools-card"><h3>📂 파일로 할 수 있는 일 <small class="muted">이름을 누르면 파일부터 고릅니다</small></h3>
+      <div class="tool-groups">
+        <section><h4>취합</h4>
+          <button class="tool" data-tool="xlsMerge" data-accept=".xlsx,.xlsm,.csv"><b>📊 엑셀 하나로 취합</b><small>학교별로 받은 같은 양식 엑셀을 한 시트로 모으고 학교명 열을 붙입니다</small></button>
+          <button class="tool" data-tool="toCollect"><b>📋 제출·취합 현황에 체크</b><small>파일 이름의 학교명을 찾아 제출로 표시합니다</small></button>
+          <button class="tool" data-tool="rename"><b>🗂 파일 이름 일괄 정리</b><small>01_학교명_문서명 으로 바꿔 가나다순 zip</small></button>
+          <button class="tool" data-tool="" data-accept=".hwp,.hwpx,.pdf,image/*"><b>🧩 한글·PDF 하나로 합치기</b><small>같은 양식 HWPX는 바로, HWP나 다른 양식은 한글 도우미로</small></button>
+        </section>
+        <section><h4>보내기 전</h4>
+          <button class="tool" data-tool="privacy" data-accept=".hwp,.hwpx,.pdf,.xlsx,.xlsm,.csv,.docx,.txt"><b>🔎 개인정보 점검</b><small>주민번호·휴대전화·계좌·전자우편 등을 찾아 위치를 알려 줍니다</small></button>
+          <button class="tool" data-tool="attachList"><b>🧾 붙임 목록 만들기</b><small>「붙임  1. ○○ 1부.」 꼴로 만들어 복사합니다</small></button>
+          <button class="tool" data-tool="pdfLock" data-accept=".pdf"><b>🔒 PDF 암호 걸기·풀기</b><small>내 PC의 AD 도우미가 처리합니다</small></button>
+          <button class="tool" data-tool="" data-accept=".hwp,.hwpx,.pdf,image/*"><b>🗜 용량 줄이기</b><small>한글·PDF·사진을 목표 용량 안으로</small></button>
+        </section>
+        <section><h4>사진 · PDF</h4>
+          <button class="tool" data-tool="photoSheet" data-accept="image/*"><b>📸 사진대지 만들기</b><small>사진을 A4에 2·4·6장씩 앉히고 설명을 붙여 PDF로</small></button>
+          <button class="tool" data-tool="pdfToImg" data-accept=".pdf"><b>🌄 PDF → 이미지</b><small>쪽마다 JPG·PNG로 뽑습니다</small></button>
+          <button class="tool" data-tool="pdfEdit" data-accept=".pdf"><b>🛠 PDF 나누기 · 쪽 편집</b><small>순서·회전·삭제·쪽번호·워터마크(대외비 등)</small></button>
+          <button class="tool" data-tool="pdf" data-accept=".hwp,.hwpx,image/*"><b>📕 PDF로 변환</b><small>한글은 내 PC의 한글로, 사진은 바로</small></button>
+        </section>
+      </div>
+      <p class="muted small">HWP 처리와 PDF 암호만 내 PC의 AD 도우미가 하고, 나머지는 이 브라우저 안에서 끝납니다. 파일은 인터넷으로 나가지 않습니다.</p></div>
+    <div class="card"><h3>🗜 용량 줄이기 설정</h3><p class="muted small">문서 속 사진만 줄이고 글·표·서식은 그대로 둡니다. <b>목표 용량</b>을 정하면 그 안에 들어올 때까지 단계적으로 더 줄입니다. HWPX는 브라우저에서 바로, HWP는 한글 도우미를 거칩니다.</p>
         <label class="lbl">목표 용량</label><select class="inp" data-target><option value="10">10MB 이하 (공문 붙임)</option><option value="5">5MB 이하</option><option value="3">3MB 이하</option><option value="0">목표 없음 — 아래 설정대로 한 번</option></select>
         <div data-manual><p class="muted small">목표 없음일 때: 사진 긴 변 <b data-ms></b>px</p>
         <label class="lbl">사진 최대 크기</label><select class="inp" data-maxside><option>1200</option><option>1600</option><option>2000</option><option>2400</option></select>
         <label class="lbl">사진 품질</label><select class="inp" data-q><option value="0.6">보통(작게)</option><option value="0.75">좋음</option><option value="0.85">아주 좋음</option></select></div></div>
-      <div class="card"><h3>📉 PDF 용량 줄이기 · ✂️ 나누기 · 🛠 쪽 편집</h3><p class="muted small">PDF를 놓으면 고를 수 있어요. 속 사진을 줄여 목표 용량 안으로, 원하는 쪽 범위로 나누기, 순서·회전·삭제·쪽번호·워터마크(대외비 등). 모두 브라우저 안에서 처리해 파일이 밖으로 나가지 않습니다.</p></div>
-      <div class="card"><h3>📕 PDF 변환</h3><p class="muted small">한글(HWP·HWPX) → PDF는 내 PC의 한글이 변환합니다(한글 도우미). 이미지 → PDF는 브라우저에서 바로 만듭니다.</p></div>
-      <div class="card"><h3>🧩 파일 합치기</h3><p class="muted small">PDF·이미지 → PDF 하나. 같은 양식으로 만든 HWPX 여러 개(정산보고서 등)는 브라우저에서 바로 합치고, HWP나 양식이 다른 파일은 한글 도우미가 쪽 나눔으로 이어 붙입니다.</p></div>
     </div>
     <div class="card"><h3>🔌 AD 도우미 (바탕화면 비서 · 한글 변환) <span data-st class="pill">확인 중…</span></h3>
       <p class="muted small pre">${esc(HELPER_HELP)}</p>
@@ -2208,6 +2269,7 @@
   </div>`);
     root3.appendChild(el);
     drawTidy($("[data-tidy]", el));
+    wireTools(el);
     $("[data-ms]", el).textContent = state.settings.compressMaxSide;
     const ms = $("[data-maxside]", el);
     ms.value = String(state.settings.compressMaxSide);
@@ -5582,6 +5644,13 @@ ${MASK_NOTE}`;
     nav3("gongmun");
     await addFiles(fs);
   });
+  registerHook("attachToGongmun", async (line2) => {
+    ensure();
+    gm.facts = (gm.facts ? String(gm.facts).replace(/\s+$/, "") + "\n" : "") + line2;
+    state.gmDraft = { ...gm };
+    save("gm");
+    nav3("gongmun");
+  });
   function renderGongmun(el) {
     root2 = el;
     ensure();
@@ -7416,6 +7485,7 @@ function out(o) {
       <button class="btn" data-nag ${s.left ? "" : "disabled"}>📣 미제출 독촉 문구</button>
       <button class="btn" data-copyleft ${s.left ? "" : "disabled"}>미제출 명단 복사</button>
       <button class="btn" data-rename>🗂 받은 파일 이름 정리·합치기</button>
+      <button class="btn" data-xls>📊 엑셀 취합</button>
       <span class="grow"></span>
       <button class="btn sm" data-csv>CSV</button><button class="btn sm" data-edit>명단 고치기</button>
       <button class="btn sm" data-done>${c.done ? "다시 진행" : "마침"}</button><button class="btn sm ghost" data-del>삭제</button>
@@ -7545,6 +7615,22 @@ function out(o) {
       }
       if (!fs.length) return;
       openRename(fs, { targetsFrom: c.id, docName: c.title, onMerge: (files2) => openFileActions(files2) });
+    };
+    $("[data-xls]", main2).onclick = async () => {
+      let fs = (dropped.get(c.id) || []).filter(isXlsFile);
+      if (fs.length < 2) {
+        const got = await pickFiles(".xlsx,.xlsm,.csv");
+        if (got.length) {
+          markFromFiles(c, got);
+          renderCollect(el);
+        }
+        fs = (dropped.get(c.id) || []).filter(isXlsFile);
+      }
+      if (fs.length < 2) {
+        toast("학교에서 받은 엑셀(.xlsx)·CSV 파일이 2개 이상 있어야 해요.", 4e3);
+        return;
+      }
+      openXlsMerge(fs, { targets: c.targets.map((t2) => t2.name), title: c.title });
     };
     $("[data-csv]", main2).onclick = () => {
       const rows = [["번호", "학교·기관", "상태", "제출일", "받은 파일", "전화", "비고"]].concat(c.targets.map((t2, i) => {
@@ -7945,7 +8031,7 @@ function out(o) {
   var appUrl = () => location.origin + location.pathname;
   var FEATURES = [
     ["📄", "공문 작업실", "기안문·에듀파인 품의·계획서·결과보고·가정통신문·회의록을 AI로 쓰고, 용지에서 바로 고치고, 수정 요청과 점검까지. API가 막히면 요청문을 복사해 Gemini·Claude·ChatGPT로 이어 갑니다."],
-    ["🧰", "파일 도구 · 폴더 정리", "한글 파일 용량 줄이기, PDF 변환, 여러 파일 하나로 합치기. 다운로드·바탕화면에 흩어진 파일은 버튼 하나로 업무별·학교별·종류별 폴더에 정리하고, 되돌릴 수도 있습니다."],
+    ["🧰", "파일 도구 · 폴더 정리", "학교별 엑셀을 한 시트로 취합, 보내기 전 개인정보 점검, 사진대지·붙임 목록, 한글·PDF 용량 줄이기와 합치기. 다운로드·바탕화면에 흩어진 파일은 버튼 하나로 업무별·학교별·종류별 폴더에 정리하고, 되돌릴 수도 있습니다."],
     ["📅", "마감·일정·업무", "공문을 붙여 넣으면 마감·일정·업무로 자동 정리. 달력, 반복 일정, 기한 알림."],
     ["🙋", "화면 비서 바이브·비비", "오늘 일정과 마감을 알려 주고, 파일 변환을 도와주는 비서. 켜고 끌 수 있습니다."],
     ["📋", "제출·취합 현황 · 기한 계산", "대상 명단과 받은 파일로 제출·미제출을 자동 표시하고 독촉 문구까지. 공휴일을 뺀 근무일로 기한을 거꾸로 셉니다."],
@@ -9001,6 +9087,1255 @@ function out(o) {
       const c = document.querySelector("[data-tidycard]");
       if (c) c.scrollIntoView({ behavior: "smooth", block: "start" });
     }, 250);
+  }
+
+  // js/extras.js — v1.3: 엑셀 취합 · 제출 현황으로 보내기 · 개인정보 점검 · 사진대지 · PDF→이미지 · 붙임 목록 · PDF 암호
+  // ───────────────────────────────────────────── 엑셀 읽기(값·표시 형식)
+  var XLS_EXT = ["xlsx", "xlsm", "csv"];
+  var isXlsFile = (f) => XLS_EXT.includes(extOf(f.name));
+  var xdec = (s) => decodeEnt(String(s).replace(/&#x([0-9a-fA-F]+);/g, (m, n) => String.fromCodePoint(parseInt(n, 16)))).replace(/_x000D_/g, "").replace(/_x000A_/g, "\n");
+  var xmlAttr = (tag, name) => {
+    const m = new RegExp("(?:^|\\s)" + name + '="([^"]*)"').exec(tag);
+    return m ? xdec(m[1]) : "";
+  };
+  var XL_DATE_IDS = /* @__PURE__ */ new Set([14, 15, 16, 17, 18, 19, 20, 21, 22, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 45, 46, 47, 50, 51, 52, 53, 54, 55, 56, 57, 58]);
+  // 표시 형식이 날짜·시간·백분율인지: fmt 는 기본 형식 번호(숫자)이거나 사용자 형식 글(문자열)
+  function fmtKind(fmt) {
+    if (typeof fmt === "number") {
+      if (XL_DATE_IDS.has(fmt)) return [18, 19, 20, 21, 45, 46, 47].includes(fmt) ? "time" : fmt === 22 ? "datetime" : "date";
+      return fmt === 9 || fmt === 10 ? "pct" : "";
+    }
+    const s = String(fmt || "").replace(/"[^"]*"/g, "").replace(/\[[^\]]*\]/g, "").replace(/\\./g, "").replace(/[_*]./g, "");
+    if (/general/i.test(s)) return "";
+    if (/[ymdhs]/i.test(s)) {
+      const t2 = /[hs]/i.test(s), d = /[yd]/i.test(s) || /m/i.test(s) && !t2;
+      return d && t2 ? "datetime" : t2 ? "time" : "date";
+    }
+    return /%/.test(s) ? "pct" : "";
+  }
+  function serialText(n, kind) {
+    if (!isFinite(n)) return "";
+    const d = new Date(Date.UTC(1899, 11, 30) + Math.round(n * 86400) * 1e3);
+    const p = (x) => String(x).padStart(2, "0");
+    const date = d.getUTCFullYear() + "-" + p(d.getUTCMonth() + 1) + "-" + p(d.getUTCDate());
+    const time = p(d.getUTCHours()) + ":" + p(d.getUTCMinutes());
+    return kind === "time" ? time : kind === "datetime" ? date + " " + time : date;
+  }
+  // 칸 하나를 화면에 보일 글로
+  function cellText(c) {
+    if (!c) return "";
+    if (c.t === "s") return String(c.v);
+    if (c.t === "b") return c.v ? "TRUE" : "FALSE";
+    const n = +c.v, k = fmtKind(c.f);
+    if (!isFinite(n)) return String(c.v);
+    if (k === "date" || k === "datetime" || k === "time") return serialText(n, k);
+    if (k === "pct") return Math.round(n * 1e4) / 100 + "%";
+    return Number.isInteger(n) ? String(n) : String(Math.round(n * 1e10) / 1e10);
+  }
+  function siText(inner) {
+    const s = inner.replace(/<rPh\b[\s\S]*?<\/rPh>/g, "");
+    let out = "";
+    for (const m of s.matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g)) out += m[1];
+    return xdec(out);
+  }
+  function colIndex(ref) {
+    let n = 0;
+    for (let i = 0; i < ref.length; i++) {
+      const c = ref.charCodeAt(i);
+      if (c < 65 || c > 90) break;
+      n = n * 26 + (c - 64);
+    }
+    return n - 1;
+  }
+  function colName(i) {
+    let s = "";
+    for (let n = i + 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + (n - 1) % 26) + s;
+    return s;
+  }
+  async function readXlsx(buf) {
+    let zip;
+    try {
+      zip = await JSZip().loadAsync(buf);
+    } catch (e) {
+      throw new Error("엑셀 파일을 열지 못했어요(암호가 걸렸거나 옛 형식일 수 있어요)");
+    }
+    const get = async (n) => zip.file(n) ? zip.file(n).async("string") : "";
+    const wb = await get("xl/workbook.xml");
+    if (!wb) throw new Error("엑셀(.xlsx) 파일이 아니에요");
+    const rels = await get("xl/_rels/workbook.xml.rels");
+    const relMap = {};
+    for (const m of rels.matchAll(/<Relationship\b[^>]*>/g)) relMap[xmlAttr(m[0], "Id")] = xmlAttr(m[0], "Target");
+    const ss = [];
+    const ssx = await get("xl/sharedStrings.xml");
+    for (const m of ssx.matchAll(/<si(?:\s[^>]*)?(?:\/>|>([\s\S]*?)<\/si>)/g)) ss.push(siText(m[1] || ""));
+    const st = await get("xl/styles.xml");
+    const custom = {};
+    const nf = /<numFmts\b[^>]*>([\s\S]*?)<\/numFmts>/.exec(st);
+    if (nf) for (const m of nf[1].matchAll(/<numFmt\b[^>]*>/g)) custom[xmlAttr(m[0], "numFmtId")] = xmlAttr(m[0], "formatCode");
+    const xfs = [];
+    const cx = /<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/.exec(st);
+    if (cx) for (const m of cx[1].matchAll(/<xf\b[^>]*>/g)) {
+      const id = +xmlAttr(m[0], "numFmtId") || 0;
+      xfs.push(custom[id] != null ? custom[id] : id);
+    }
+    const sheets = [];
+    for (const m of wb.matchAll(/<sheet\b[^>]*>/g)) {
+      let target = relMap[xmlAttr(m[0], "r:id")] || "";
+      if (!target) continue;
+      target = target.startsWith("/") ? target.slice(1) : "xl/" + target.replace(/^\.\//, "");
+      if (!/worksheets\//.test(target)) continue;
+      sheets.push({ name: xmlAttr(m[0], "name"), path: target, hidden: /\sstate="(?:hidden|veryHidden)"/.test(m[0]) });
+    }
+    if (!sheets.length) throw new Error("시트를 찾지 못했어요");
+    return { zip, ss, xfs, sheets, d1904: /<workbookPr\b[^>]*\sdate1904="(?:1|true)"/.test(wb) };
+  }
+  // 한 시트의 줄들: [{ n: 줄 번호, cells: [칸 | undefined] }] — 칸 = { t: "s"|"n"|"b", v, f(표시 형식) }
+  async function sheetRows(book, sheet) {
+    const f = book.zip.file(sheet.path);
+    if (!f) return [];
+    const x = await f.async("string");
+    const rows = [];
+    let rn = 0;
+    for (const r of x.matchAll(/<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g)) {
+      rn = +xmlAttr(r[1], "r") || rn + 1;
+      const cells = [];
+      let ci = -1;
+      for (const c of (r[2] || "").matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+        const attrs = c[1], inner = c[2] || "";
+        const ref = xmlAttr(attrs, "r");
+        ci = ref ? colIndex(ref) : ci + 1;
+        const t2 = xmlAttr(attrs, "t"), s = +xmlAttr(attrs, "s") || 0;
+        const vm = /<v(?:\s[^>]*)?>([\s\S]*?)<\/v>/.exec(inner);
+        let cell = null;
+        if (t2 === "s") {
+          if (vm) cell = { t: "s", v: book.ss[+vm[1]] || "" };
+        } else if (t2 === "inlineStr") cell = { t: "s", v: siText(inner) };
+        else if (t2 === "b") {
+          if (vm) cell = { t: "b", v: vm[1] === "1" };
+        } else if (t2 === "str" || t2 === "e" || t2 === "d") {
+          if (vm) cell = { t: "s", v: xdec(vm[1]) };
+        } else if (vm && vm[1] !== "") {
+          const fm = book.xfs[s] || 0;
+          let v = vm[1];
+          if (book.d1904 && /^date/.test(fmtKind(fm))) v = String(+v + 1462);
+          cell = { t: "n", v, f: fm };
+        }
+        if (cell && !(cell.t === "s" && cell.v === "") && ci >= 0 && ci < 16384) cells[ci] = cell;
+      }
+      rows.push({ n: rn, cells });
+    }
+    return rows;
+  }
+  function decodeBytes(buf) {
+    const u8 = new Uint8Array(buf);
+    if (u8[0] === 239 && u8[1] === 187 && u8[2] === 191) return new TextDecoder("utf-8").decode(u8.subarray(3));
+    if (u8[0] === 255 && u8[1] === 254) return new TextDecoder("utf-16le").decode(u8.subarray(2));
+    try {
+      return new TextDecoder("utf-8", { fatal: true }).decode(u8);
+    } catch (e) {
+      return new TextDecoder("euc-kr").decode(u8);
+    }
+  }
+  function parseCsv(text2) {
+    const first = text2.split("\n")[0] || "";
+    const sep = (first.match(/\t/g) || []).length > (first.match(/,/g) || []).length ? "	" : ",";
+    const rows = [];
+    let row2 = [], fld = "", inQ = false;
+    for (let i = 0; i < text2.length; i++) {
+      const ch = text2[i];
+      if (inQ) {
+        if (ch === '"') {
+          if (text2[i + 1] === '"') {
+            fld += '"';
+            i++;
+          } else inQ = false;
+        } else fld += ch;
+      } else if (ch === '"' && fld === "") inQ = true;
+      else if (ch === sep) {
+        row2.push(fld);
+        fld = "";
+      } else if (ch === "\n") {
+        row2.push(fld);
+        rows.push(row2);
+        row2 = [];
+        fld = "";
+      } else if (ch !== "\r") fld += ch;
+    }
+    if (fld !== "" || row2.length) {
+      row2.push(fld);
+      rows.push(row2);
+    }
+    return rows;
+  }
+  function csvCell(s) {
+    const v = String(s).trim();
+    if (v === "") return void 0;
+    if (/^-?(?:0|[1-9]\d{0,14})(?:\.\d+)?$/.test(v)) return { t: "n", v, f: 0 };
+    return { t: "s", v: String(s) };
+  }
+  // 파일 하나 → { sheets: [{name, hidden}], rows(i) }
+  async function loadTable(file) {
+    if (extOf(file.name) === "csv") {
+      const rows = parseCsv(decodeBytes(await file.arrayBuffer())).map((r, i) => ({ n: i + 1, cells: r.map(csvCell) }));
+      return { sheets: [{ name: "CSV", hidden: false }], rows: async () => rows };
+    }
+    const book = await readXlsx(await file.arrayBuffer());
+    const cache = {};
+    return { sheets: book.sheets, rows: async (i) => cache[i] || (cache[i] = await sheetRows(book, book.sheets[i])) };
+  }
+  // ───────────────────────────────────────────── 엑셀 쓰기(값 + 표시 형식)
+  var xesc = (s) => String(s).slice(0, 32760).replace(/[\x00-\x08\x0B\x0C\x0E-\x1F￾￿]/g, "").replace(/\r\n?/g, "\n").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  var textWidth = (s) => {
+    let w = 0;
+    for (const ch of String(s)) w += ch.charCodeAt(0) > 12287 ? 2 : 1;
+    return w;
+  };
+  // sheets: [{ name, rows: [[칸]], head: 머리글 줄 수, filter: 자동 필터, freezeCol: 첫 열 고정 }]
+  async function buildXlsx(sheets) {
+    const fmts = [], fmtKeys = [];
+    const styleOf = (c, isHead) => {
+      if (isHead) return 1;
+      if (!c || c.t !== "n" || !c.f) return 2;
+      const k = typeof c.f + ":" + c.f;
+      let i = fmtKeys.indexOf(k);
+      if (i < 0) {
+        fmtKeys.push(k);
+        fmts.push(c.f);
+        i = fmts.length - 1;
+      }
+      return 3 + i;
+    };
+    const sheetXml = sheets.map((sh) => {
+      const width = sh.rows.reduce((m, r) => Math.max(m, r.length), 0);
+      const widths = new Array(width).fill(4);
+      let body = "";
+      sh.rows.forEach((r, ri) => {
+        const isHead = ri < (sh.head || 0);
+        let cs = "";
+        for (let ci = 0; ci < width; ci++) {
+          const c = r[ci], ref = colName(ci) + (ri + 1), s = styleOf(c, isHead);
+          if (!c) {
+            cs += '<c r="' + ref + '" s="' + s + '"/>';
+            continue;
+          }
+          if (ri < 300) widths[ci] = Math.max(widths[ci], Math.min(60, textWidth(cellText(c).split("\n")[0]) + 2));
+          if (c.t === "n" && /^-?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$/.test(String(c.v))) cs += '<c r="' + ref + '" s="' + s + '"><v>' + c.v + "</v></c>";
+          else if (c.t === "b") cs += '<c r="' + ref + '" s="' + s + '" t="b"><v>' + (c.v ? 1 : 0) + "</v></c>";
+          else cs += '<c r="' + ref + '" s="' + s + '" t="inlineStr"><is><t xml:space="preserve">' + xesc(c.v) + "</t></is></c>";
+        }
+        body += '<row r="' + (ri + 1) + '">' + cs + "</row>";
+      });
+      const head = sh.head || 0, fc = sh.freezeCol ? 1 : 0;
+      let pane = "";
+      if (head && fc) pane = '<pane xSplit="1" ySplit="' + head + '" topLeftCell="B' + (head + 1) + '" activePane="bottomRight" state="frozen"/>';
+      else if (head) pane = '<pane ySplit="' + head + '" topLeftCell="A' + (head + 1) + '" activePane="bottomLeft" state="frozen"/>';
+      else if (fc) pane = '<pane xSplit="1" topLeftCell="B1" activePane="topRight" state="frozen"/>';
+      const cols = width ? "<cols>" + widths.map((w, i) => '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + w + '" customWidth="1"/>').join("") + "</cols>" : "";
+      const filt = sh.filter && head && sh.rows.length > head && width ? '<autoFilter ref="A' + head + ":" + colName(width - 1) + sh.rows.length + '"/>' : "";
+      return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0">' + pane + '</sheetView></sheetViews><sheetFormatPr defaultRowHeight="16.5"/>' + cols + "<sheetData>" + body + "</sheetData>" + filt + "</worksheet>";
+    });
+    let nextId = 164;
+    const customs = [];
+    const xfExtra = fmts.map((f) => {
+      let id = f;
+      if (typeof f !== "number") {
+        id = nextId++;
+        customs.push('<numFmt numFmtId="' + id + '" formatCode="' + xesc(f).replace(/"/g, "&quot;") + '"/>');
+      }
+      return '<xf numFmtId="' + id + '" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1"/>';
+    });
+    const side = (n) => "<" + n + ' style="thin"><color rgb="FFB8BFCC"/></' + n + ">";
+    const styles = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' + (customs.length ? '<numFmts count="' + customs.length + '">' + customs.join("") + "</numFmts>" : "") + '<fonts count="2"><font><sz val="11"/><name val="맑은 고딕"/></font><font><b/><sz val="11"/><name val="맑은 고딕"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFE6ECF7"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border>' + side("left") + side("right") + side("top") + side("bottom") + '<diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="' + (3 + xfExtra.length) + '"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1"/>' + xfExtra.join("") + '</cellXfs><cellStyles count="1"><cellStyle name="표준" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
+    const zip = new (JSZip())();
+    const sheetName = (s) => String(s).replace(/[\[\]:*?\/\\]/g, " ").slice(0, 31) || "Sheet";
+    zip.file("[Content_Types].xml", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' + sheets.map((_, i) => '<Override PartName="/xl/worksheets/sheet' + (i + 1) + '.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>').join("") + '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>');
+    zip.file("_rels/.rels", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>');
+    zip.file("xl/workbook.xml", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>' + sheets.map((s, i) => '<sheet name="' + xesc(sheetName(s.name)).replace(/"/g, "&quot;") + '" sheetId="' + (i + 1) + '" r:id="rId' + (i + 1) + '"/>').join("") + "</sheets></workbook>");
+    zip.file("xl/_rels/workbook.xml.rels", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + sheets.map((_, i) => '<Relationship Id="rId' + (i + 1) + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet' + (i + 1) + '.xml"/>').join("") + '<Relationship Id="rId' + (sheets.length + 1) + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>');
+    zip.file("xl/styles.xml", styles);
+    sheetXml.forEach((x, i) => zip.file("xl/worksheets/sheet" + (i + 1) + ".xml", x));
+    return zip.generateAsync({ type: "blob", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", compression: "DEFLATE" });
+  }
+  // ───────────────────────────────────────────── ① 엑셀 취합
+  var rowTexts = (r) => Array.from(r.cells, (c) => cellText(c).replace(/\s+/g, " ").trim());
+  var rowKey = (r) => rowTexts(r).join("	").replace(/\t+$/, "");
+  var numLike = (c) => !!c && (c.t === "n" || /^-?[\d,]+(?:\.\d+)?$/.test(String(c.v).trim()));
+  // 머리글이 될 수 있는 줄: 숫자가 아닌 글이 한 칸이라도 있는 줄(번호만 적힌 빈 줄은 머리글이 아님)
+  var headLike = (r) => r.cells.some((c) => c && !numLike(c) && cellText(c).trim() !== "");
+  var TOTAL_RE = /^(?:합계|총계|소계|계|총합계|누계|합)$/;
+  function isTotalRow(r) {
+    const tx = rowTexts(r).filter(Boolean).slice(0, 3);
+    return tx.some((t2) => TOTAL_RE.test(t2.replace(/\s/g, "")));
+  }
+  function isBlankRow(r, width) {
+    const used = r.cells.filter((c) => c && cellText(c).trim() !== "");
+    if (!used.length) return true;
+    return width >= 3 && used.length === 1 && numLike(used[0]) && Math.abs(+String(used[0].v).replace(/,/g, "")) < 1e5;
+  }
+  var HEAD_SCAN = 12;
+  // tabs: [{ file, rows }] → 공통 머리글과 파일별 자료 줄
+  function analyzeTables(tabs, opt) {
+    const N = tabs.length;
+    const need = N <= 3 ? N : Math.ceil(N * 0.8);
+    const byN = tabs.map((t2) => new Map(t2.rows.map((r) => [r.n, r])));
+    const common = {};
+    let headEnd = 0;
+    for (let k = 1; k <= HEAD_SCAN; k++) {
+      const cnt = /* @__PURE__ */ new Map();
+      byN.forEach((m) => {
+        const r = m.get(k);
+        if (!r || !headLike(r)) return;
+        const s = rowKey(r);
+        if (s) cnt.set(s, (cnt.get(s) || 0) + 1);
+      });
+      let best = "", bn = 0;
+      for (const [s, n] of cnt) if (n > bn) {
+        best = s;
+        bn = n;
+      }
+      if (N >= 2 && bn >= need) {
+        common[k] = best;
+        headEnd = k;
+      }
+    }
+    const heads = Object.keys(common).map(Number);
+    const width = tabs.reduce((m, t2) => Math.max(m, t2.rows.reduce((a, r) => Math.max(a, r.cells.length), 0)), 0);
+    const files2 = tabs.map((t2, i) => {
+      const m = byN[i];
+      const same = heads.every((k) => m.get(k) && rowKey(m.get(k)) === common[k]);
+      // 머리글 사이에 낀, 파일마다 다른 줄(제목·학교명 줄): 학교 이름 찾는 데만 씁니다
+      const pre = [];
+      for (let k = 1; k <= headEnd; k++) if (!common[k] && m.get(k)) pre.push(rowTexts(m.get(k)).filter(Boolean).join(" "));
+      let blank = 0, totals = 0;
+      const data = [];
+      for (const r of t2.rows) {
+        if (r.n <= headEnd) continue;
+        if (isBlankRow(r, width)) {
+          blank++;
+          continue;
+        }
+        if (opt.dropTotals && isTotalRow(r)) {
+          totals++;
+          continue;
+        }
+        data.push(r);
+      }
+      return { file: t2.file, same, pre: pre.join(" "), data, blank, totals };
+    });
+    const ref = files2.findIndex((f) => f.same);
+    const header = ref < 0 ? [] : heads.map((k) => byN[ref].get(k).cells.slice());
+    return { header, headEnd, width, files: files2 };
+  }
+  function allTargetNames() {
+    const out = [], seen = /* @__PURE__ */ new Set();
+    for (const c of state.collects || []) for (const t2 of c.targets || []) if (t2.name && !seen.has(t2.name)) {
+      seen.add(t2.name);
+      out.push(t2.name);
+    }
+    return out;
+  }
+  function schoolGuess(fileName, pre, targets) {
+    const m = targets.length ? matchTarget(fileName, targets) : null;
+    if (m) return m.target;
+    const o = extractOrg(fileName);
+    if (o) return o;
+    if (pre) {
+      const m2 = targets.length ? matchTarget(pre, targets) : null;
+      if (m2) return m2.target;
+      const o2 = extractOrg(pre);
+      if (o2) return o2;
+    }
+    return baseName(fileName);
+  }
+  async function openXlsMerge(files2, opt = {}) {
+    const targets = opt.targets || allTargetNames();
+    const loaded = [], failed = [];
+    for (const f of files2) {
+      try {
+        loaded.push({ file: f, table: await loadTable(f) });
+      } catch (e) {
+        failed.push({ file: f, why: e.message || String(e) });
+      }
+    }
+    if (loaded.length < 2) {
+      toast(failed.length ? "읽을 수 있는 엑셀이 2개 이상 있어야 해요. (" + failed[0].file.name + ": " + failed[0].why + ")" : "엑셀(.xlsx)·CSV 파일이 2개 이상 있어야 해요.", 6e3);
+      return;
+    }
+    const sheetNames = loaded[0].table.sheets.filter((s) => !s.hidden).map((s) => s.name);
+    const st = { sheet: sheetNames[0] || loaded[0].table.sheets[0].name, dropTotals: true, include: /* @__PURE__ */ new Map(), school: /* @__PURE__ */ new Map() };
+    const body = h(`<div class="xm">
+      <p class="muted small">모든 파일에 똑같이 있는 윗줄(머리글)은 한 번만 두고, 그 아래 자료 줄을 차례로 이어 붙입니다. 값만 가져옵니다(글꼴·색·병합·수식은 빠져요 — 수식은 계산된 값으로).</p>
+      <div class="row gap wrap xm-opt"></div>
+      <div class="xm-files"></div>
+      <div class="xm-sum"></div>
+      <div class="xm-prev"></div>
+    </div>`);
+    let res = null;
+    const pickIdx = (t2) => {
+      const i = t2.sheets.findIndex((s) => s.name === st.sheet);
+      if (i >= 0) return i;
+      const vis = t2.sheets.map((s, k) => s.hidden ? -1 : k).filter((k) => k >= 0);
+      return vis.length ? vis[Math.min(Math.max(0, sheetNames.indexOf(st.sheet)), vis.length - 1)] : 0;
+    };
+    const compute = async () => {
+      const tabs = [];
+      for (const l of loaded) tabs.push({ file: l.file, rows: await l.table.rows(pickIdx(l.table)) });
+      res = analyzeTables(tabs, { dropTotals: st.dropTotals });
+      for (const f of res.files) if (!st.school.has(f.file)) st.school.set(f.file, schoolGuess(f.file.name, f.pre, targets));
+    };
+    const used = () => res.files.filter((f) => f.same || !res.header.length || st.include.get(f.file));
+    const outRows = () => {
+      const rows = res.header.map((r, i) => [i === res.header.length - 1 ? { t: "s", v: "학교명" } : void 0].concat(r));
+      for (const f of used()) for (const r of f.data) rows.push([{ t: "s", v: st.school.get(f.file) || "" }].concat(r.cells));
+      return rows;
+    };
+    const draw = () => {
+      const opts = $(".xm-opt", body);
+      opts.innerHTML = (sheetNames.length > 1 ? '<label class="row gap">시트 <select class="inp sm" data-sheet>' + sheetNames.map((n) => "<option" + (n === st.sheet ? " selected" : "") + ">" + esc(n) + "</option>").join("") + "</select></label>" : "") + '<label class="row gap"><input type="checkbox" data-tot' + (st.dropTotals ? " checked" : "") + "> 합계·소계 줄 빼기</label>";
+      const sel = $("[data-sheet]", opts);
+      if (sel) sel.onchange = async () => {
+        st.sheet = sel.value;
+        st.school.clear();
+        await compute();
+        draw();
+      };
+      $("[data-tot]", opts).onchange = async (e) => {
+        st.dropTotals = e.target.checked;
+        await compute();
+        draw();
+      };
+      const box = $(".xm-files", body);
+      box.innerHTML = "";
+      const noHead = !res.header.length;
+      for (const f of res.files) {
+        const odd = !f.same && !noHead;
+        const row2 = h('<div class="xm-file' + (odd ? " odd" : "") + '"><span class="fname"></span><input class="inp sm" data-school title="학교명 열에 들어갈 이름"><span class="xm-n"></span></div>');
+        $(".fname", row2).textContent = f.file.name;
+        const inp = $("[data-school]", row2);
+        inp.value = st.school.get(f.file) || "";
+        inp.onchange = () => {
+          st.school.set(f.file, inp.value.trim());
+          drawPrev();
+        };
+        const extra = [f.blank ? "빈 줄 " + f.blank : "", f.totals ? "합계 줄 " + f.totals : ""].filter(Boolean).join(" · ");
+        $(".xm-n", row2).innerHTML = "<b>" + f.data.length + "줄</b>" + (extra ? ' <small class="muted">(' + extra + " 뺌)</small>" : "") + (odd ? ' <label class="xm-inc"><input type="checkbox"' + (st.include.get(f.file) ? " checked" : "") + "> 양식이 달라요 — 그래도 넣기</label>" : "");
+        const inc = $(".xm-inc input", row2);
+        if (inc) inc.onchange = () => {
+          st.include.set(f.file, inc.checked);
+          drawPrev();
+        };
+        box.appendChild(row2);
+      }
+      for (const f of failed) {
+        const row2 = h('<div class="xm-file odd"><span class="fname"></span><span class="xm-n red"></span></div>');
+        $(".fname", row2).textContent = f.file.name;
+        $(".xm-n", row2).textContent = "읽지 못함 — " + f.why;
+        box.appendChild(row2);
+      }
+      drawPrev();
+    };
+    const drawPrev = () => {
+      const rows = outRows(), u = used();
+      const n = rows.length - res.header.length;
+      const odd = res.files.filter((f) => !f.same && res.header.length && !st.include.get(f.file)).length;
+      $(".xm-sum", body).innerHTML = "<b>파일 " + u.length + "개 · 자료 " + n + "줄 · 열 " + (res.width + 1) + "개</b>" + (res.header.length ? "" : ' <span class="red">공통 머리글을 찾지 못해 모든 줄을 그대로 이어 붙입니다.</span>') + (odd ? ' <span class="red">양식이 다른 파일 ' + odd + "개는 뺐습니다.</span>" : "");
+      const hd = res.header.length, show = rows.slice(0, hd + 12);
+      const w = Math.min(res.width + 1, 12);
+      $(".xm-prev", body).innerHTML = '<div class="xm-scroll"><table class="xm-table">' + show.map((r, i) => "<tr>" + Array.from({ length: w }, (_, c) => (i < hd ? "<th>" : "<td>") + esc(clip(cellText(r[c]), 24)) + (i < hd ? "</th>" : "</td>")).join("") + "</tr>").join("") + "</table></div>" + (n > 12 || res.width + 1 > w ? '<p class="muted small">미리보기는 앞 12줄' + (res.width + 1 > w ? " · 앞 12열" : "") + "만 보여 줍니다.</p>" : "");
+    };
+    await compute();
+    draw();
+    const head0 = res.header[0] ? res.header[0].filter(Boolean) : [];
+    const guessTitle = opt.title || (res.header.length > 1 && head0.length === 1 ? cellText(head0[0]) : "");
+    return openModal({
+      title: "📊 엑셀 하나로 취합",
+      body,
+      wide: true,
+      focus: false,
+      buttons: [{ label: "취소", value: null }, { label: "엑셀로 저장", kind: "primary", onClick: async () => {
+        const u = used();
+        if (!u.length || !u.some((f) => f.data.length)) {
+          toast("합칠 자료 줄이 없어요.");
+          return false;
+        }
+        const log = [[{ t: "s", v: "파일" }, { t: "s", v: "학교명" }, { t: "s", v: "자료 줄" }, { t: "s", v: "뺀 빈 줄" }, { t: "s", v: "뺀 합계 줄" }, { t: "s", v: "비고" }]];
+        for (const f of res.files) {
+          const on2 = u.includes(f);
+          log.push([{ t: "s", v: f.file.name }, { t: "s", v: st.school.get(f.file) || "" }, { t: "n", v: String(on2 ? f.data.length : 0), f: 0 }, { t: "n", v: String(f.blank), f: 0 }, { t: "n", v: String(f.totals), f: 0 }, { t: "s", v: on2 ? f.same || !res.header.length ? "" : "양식이 다르지만 넣음" : "양식이 달라 뺌" }]);
+        }
+        for (const f of failed) log.push([{ t: "s", v: f.file.name }, void 0, { t: "n", v: "0", f: 0 }, void 0, void 0, { t: "s", v: "읽지 못함: " + f.why }]);
+        const blob = await buildXlsx([{ name: "취합", rows: outRows(), head: res.header.length, filter: true, freezeCol: true }, { name: "취합 내역", rows: log, head: 1 }]);
+        const name = safeName("취합_" + clip(guessTitle || "엑셀", 40) + "_" + todayStr().replace(/-/g, "")) + ".xlsx";
+        download(blob, name);
+        toast("저장했어요: " + name);
+      } }]
+    });
+  }
+  // ───────────────────────────────────────────── ② 제출·취합 현황으로 보내기
+  function liveCollects() {
+    return (state.collects || []).filter((c) => !c.done && c.targets && c.targets.length);
+  }
+  function closeModals() {
+    $$(".modal-back [data-x]", hostDoc()).forEach((b) => b.click());
+  }
+  async function sendToCollect(files2) {
+    const L2 = liveCollects();
+    if (!L2.length) {
+      toast("진행 중인 취합이 없어요. [제출·취합 현황]에서 새 취합을 먼저 만들어 주세요.", 5e3);
+      return;
+    }
+    const hits = L2.map((c2) => files2.filter((f) => matchTarget(f.name, c2.targets.map((t2) => t2.name))).length);
+    const withHit = L2.filter((_, i) => hits[i] > 0);
+    let c = L2.length === 1 ? L2[0] : withHit.length === 1 ? withHit[0] : null;
+    if (!c) {
+      const body = h('<div class="pick-list"><p class="muted small">파일 ' + files2.length + "개를 어느 취합에 제출로 표시할까요?</p></div>");
+      c = await openModal({
+        title: "📋 어느 취합에 체크할까요?",
+        body,
+        buttons: [{ label: "취소", value: null }],
+        onOpen: (b, close) => L2.forEach((x, i) => {
+          const bt = h('<button class="pick"><b></b><small></small></button>');
+          $("b", bt).textContent = x.title;
+          $("small", bt).textContent = "이름이 맞는 파일 " + hits[i] + "개" + (x.due ? " · 기한 " + dateLabel(x.due) : "");
+          bt.onclick = () => close(x);
+          b.appendChild(bt);
+        })
+      });
+      if (!c) return;
+    }
+    const r = markFromFiles(c, files2);
+    cur = c.id;
+    closeModals();
+    go("collect");
+    if (r.un.length || r.amb.length) {
+      const bd = h("<div><p>파일 " + files2.length + "개 중 <b>" + r.hit + "개</b>를 학교와 맞췄습니다.</p>" + (r.un.length ? '<p class="small"><b>학교를 못 찾은 파일 ' + r.un.length + '개</b> — 아래에서 직접 고르면 제출로 표시합니다.</p><div class="flist" data-un></div>' : "") + (r.amb.length ? '<p class="small muted">이름이 비슷해 확인이 필요한 파일: ' + esc(r.amb.join(" · ")) + "</p>" : "") + "</div>");
+      const box = $("[data-un]", bd);
+      if (box) r.un.forEach((f) => {
+        const row2 = h('<div class="frow"><span class="fname"></span><select class="inp sm"><option value="">— 학교 선택 —</option>' + c.targets.map((t2) => "<option>" + esc(t2.name) + "</option>").join("") + "</select></div>");
+        $(".fname", row2).textContent = f.name;
+        $("select", row2).onchange = (e) => {
+          const n = e.target.value;
+          if (!n) return;
+          const sb = c.subs[n] || (c.subs[n] = { at: todayStr(), how: "file", files: [] });
+          if (!sb.files.includes(f.name)) sb.files.push(f.name);
+          save("collect");
+        };
+        box.appendChild(row2);
+      });
+      await openModal({ title: "받은 파일 확인 — " + clip(c.title, 30), body: bd, wide: true });
+      go("collect");
+    } else toast("「" + clip(c.title, 24) + "」 " + r.hit + "곳을 제출로 표시했습니다.", 4e3);
+  }
+  // ───────────────────────────────────────────── ③ 보내기 전 개인정보 점검
+  var PRIV_EXT = ["hwp", "hwpx", "pdf", "xlsx", "xlsm", "csv", "docx", "txt"];
+  var canPrivScan = (f) => PRIV_EXT.includes(extOf(f.name));
+  function luhnOk(s) {
+    const d = s.replace(/\D/g, "");
+    let sum = 0;
+    for (let i = 0; i < d.length; i++) {
+      let n = +d[d.length - 1 - i];
+      if (i % 2) {
+        n *= 2;
+        if (n > 9) n -= 9;
+      }
+      sum += n;
+    }
+    return d.length === 16 && sum % 10 === 0;
+  }
+  var YMD6 = "\\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\\d|3[01])";
+  var BANKS = "(?:(?:국민|신한|우리|하나|기업|부산|경남|대구|광주|전북|제주|산업|씨티|제일|아이엠|iM|KB|SC)\\s?은행|농협|NH|IBK|수협|신협|우체국|새마을금고|카카오뱅크|케이뱅크|토스뱅크|저축은행)";
+  var ACCT = "(\\d{2,6}(?:-\\d{2,8}){1,4}|\\d{10,14})(?!\\d)";
+  // lv 2 = 꼭 지워야 하는 것(빨강), 1 = 확인할 것
+  var PRIV_RULES = [
+    { k: "주민등록번호", lv: 2, re: new RegExp("(?<!\\d)" + YMD6 + "\\s?[-–]\\s?[1-4]\\d{6}(?!\\d)", "g") },
+    { k: "외국인등록번호", lv: 2, re: new RegExp("(?<!\\d)" + YMD6 + "\\s?[-–]\\s?[5-8]\\d{6}(?!\\d)", "g") },
+    { k: "계좌번호", lv: 1, grp: true, re: new RegExp(BANKS + "[^\\n\\d]{0,12}?" + ACCT + "|계좌(?:번호)?[^\\n\\d]{0,10}?" + ACCT, "g") },
+    { k: "주민등록번호(붙여 쓴 꼴)", lv: 1, re: new RegExp("(?<![\\d.,-])" + YMD6 + "[1-8]\\d{6}(?![\\d.,-])", "g") },
+    { k: "휴대전화", lv: 1, re: /(?<!\d)01[016789][-\s.]?\d{3,4}[-\s.]?\d{4}(?!\d)/g },
+    { k: "전자우편", lv: 1, re: /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g },
+    { k: "카드번호", lv: 1, ok: luhnOk, re: /(?<!\d)(?:\d{4}[-\s]){3}\d{4}(?!\d)/g },
+    { k: "운전면허번호", lv: 1, re: /(?<!\d)\d{2}-\d{2}-\d{6}-\d{2}(?!\d)/g },
+    { k: "생년월일", lv: 1, re: /(?:19|20)\d{2}\.\s?\d{1,2}\.\s?\d{1,2}\.?\s?생|(?:19|20)\d{2}년\s?\d{1,2}월\s?\d{1,2}일\s?생|생년월일\s*[:：|]?\s*(?:19|20)\d{2}\s?[.\-\/년]\s?\d{1,2}\s?[.\-\/월]\s?\d{1,2}/g },
+    { k: "상세 주소", lv: 1, re: /[가-힣]{1,8}(?:로|길)\s?\d{1,4}(?:-\d{1,4})?(?:번길\s?\d{1,4})?\s?,?\s?\d{1,4}\s?(?:동|호)(?![가-힣])/g },
+    { k: "학년·반과 이름", lv: 1, re: /\d\s?학년\s?\d{1,2}\s?반\s?(?:\d{1,2}\s?번\s?)?(?!학생|담임|교사|전체|대상|모두)[가-힣]{2,4}(?=[\s,)(|]|$)/gm }
+  ];
+  function maskHit(k, s) {
+    if (k === "전자우편") {
+      const i = s.indexOf("@"), keep = Math.min(2, i);
+      return s.slice(0, keep) + "●".repeat(i - keep) + s.slice(i);
+    }
+    if (/주민|외국인/.test(k)) return s.replace(/\d{6}$/, "●●●●●●");
+    if (k === "학년·반과 이름") return s.replace(/([가-힣])([가-힣]{1,3})$/, (m, a, b) => a + "○".repeat(b.length));
+    const total = s.replace(/\D/g, "").length, keep = Math.ceil(total * 0.4);
+    let seen = 0;
+    return s.replace(/\d/g, (d) => seen++ < keep ? d : "●");
+  }
+  // 글 한 덩이에서 찾기 → [{ k, lv, show(가린 앞뒤 글) }]
+  function privFind(text2) {
+    const out = [];
+    for (const rule of PRIV_RULES) {
+      rule.re.lastIndex = 0;
+      for (const m of text2.matchAll(rule.re)) {
+        let s = m[0], at = m.index;
+        if (rule.grp) {
+          const g = m[1] || m[2];
+          if (!g || /^0\d{1,2}-\d{3,4}-\d{4}$/.test(g)) continue;
+          at += s.lastIndexOf(g);
+          s = g;
+        }
+        if (rule.ok && !rule.ok(s)) continue;
+        if (out.some((o) => at < o.at + o.len && o.at < at + s.length)) continue;
+        out.push({ k: rule.k, lv: rule.lv, at, len: s.length, s });
+      }
+    }
+    out.sort((a, b) => a.at - b.at);
+    // 찾은 곳을 모두 가린 글을 만든 뒤, 거기서 앞뒤 글을 잘라 보여 줍니다
+    let mt = text2;
+    for (const o of out) mt = mt.slice(0, o.at) + maskHit(o.k, o.s).padEnd(o.len, "●").slice(0, o.len) + mt.slice(o.at + o.len);
+    for (const o of out) {
+      const ls = mt.lastIndexOf("\n", o.at - 1) + 1;
+      let le = mt.indexOf("\n", o.at + o.len);
+      if (le < 0) le = mt.length;
+      const pre = mt.slice(Math.max(ls, o.at - 14), o.at), post = mt.slice(o.at + o.len, Math.min(le, o.at + o.len + 14));
+      o.show = (pre.replace(/\s+/g, " ") + "【" + mt.slice(o.at, o.at + o.len) + "】" + post.replace(/\s+/g, " ")).trim();
+      delete o.s;
+    }
+    return out;
+  }
+  // 파일 하나를 글 덩이들로: [{ loc(어디), text }]
+  async function privUnits(f, helperOn) {
+    const e = extOf(f.name);
+    if (e === "pdf") {
+      const lib = await pdfjs();
+      let pdf;
+      try {
+        pdf = await lib.getDocument({ data: new Uint8Array(await f.arrayBuffer()) }).promise;
+      } catch (er) {
+        throw new Error(er && er.name === "PasswordException" ? "암호가 걸려 있어 열지 못했어요" : "PDF를 열지 못했어요");
+      }
+      const units = [];
+      let chars = 0;
+      for (let p = 1; p <= pdf.numPages; p++) {
+        const tc = await (await pdf.getPage(p)).getTextContent();
+        const tx = tc.items.map((it) => (it.str || "") + (it.hasEOL ? "\n" : "")).join("");
+        chars += tx.replace(/\s/g, "").length;
+        units.push({ loc: p + "쪽", text: tx });
+      }
+      if (pdf.numPages && chars < pdf.numPages * 8) throw new Error("글자가 없는 PDF예요(스캔한 문서로 보여요) — 사진 속 글자는 점검하지 못합니다");
+      return units;
+    }
+    if (e === "xlsx" || e === "xlsm" || e === "csv") {
+      const t2 = await loadTable(f);
+      const units = [];
+      for (let i = 0; i < t2.sheets.length; i++) for (const r of await t2.rows(i)) {
+        const tx = Array.from(r.cells, (c) => c && c.t === "n" && /^1[016789]\d{7,8}$/.test(String(c.v)) ? "0" + c.v : cellText(c).replace(/\s+/g, " ").trim()).filter(Boolean).join(" | ");
+        if (tx) units.push({ loc: (t2.sheets.length > 1 ? t2.sheets[i].name + " " : "") + r.n + "행", text: tx });
+      }
+      return units;
+    }
+    if (e === "hwpx") return [{ loc: "", text: await hwpxText(await f.arrayBuffer()) }];
+    if (e === "docx") return [{ loc: "", text: await docxText(await f.arrayBuffer()) }];
+    if (e === "txt") return [{ loc: "", text: decodeBytes(await f.arrayBuffer()) }];
+    if (e === "hwp") {
+      if (!helperOn) throw new Error("HWP는 AD 도우미가 켜져 있어야 점검할 수 있어요");
+      return [{ loc: "", text: await text(f) }];
+    }
+    throw new Error("이 형식은 점검하지 못해요");
+  }
+  async function runPrivacy(files2, note = () => {
+  }) {
+    const helperOn = !!await ping(true);
+    const results = [];
+    for (let i = 0; i < files2.length; i++) {
+      const f = files2[i];
+      if (!canPrivScan(f)) {
+        results.push({ name: f.name, skip: ftype(f) === "img" ? "사진 속 글자는 점검하지 못해요" : "이 형식은 점검하지 못해요", hits: [] });
+        continue;
+      }
+      note("점검 중 " + (i + 1) + "/" + files2.length + " · " + f.name);
+      try {
+        const hits = [];
+        for (const u of await privUnits(f, helperOn)) for (const x of privFind(u.text)) hits.push({ k: x.k, lv: x.lv, loc: u.loc, show: x.show });
+        results.push({ name: f.name, hits });
+      } catch (e) {
+        results.push({ name: f.name, skip: e.message || String(e), hits: [] });
+      }
+    }
+    note("");
+    const total = results.reduce((n, r) => n + r.hits.length, 0);
+    const kinds = /* @__PURE__ */ new Map();
+    for (const r of results) for (const x of r.hits) kinds.set(x.k, (kinds.get(x.k) || 0) + 1);
+    const red = results.some((r) => r.hits.some((x) => x.lv === 2));
+    const scanned = results.filter((r) => !r.skip).length;
+    const body = h('<div class="pv2"></div>');
+    body.appendChild(h(total ? '<div class="pv2-top ' + (red ? "bad" : "warn") + '"><b>' + (red ? "⛔" : "⚠") + " 파일 " + results.filter((r) => r.hits.length).length + "개에서 개인정보로 보이는 곳 " + total + '곳</b><div class="pv2-kinds">' + [...kinds].sort((a, b) => /^(주민|외국인)등록번호$/.test(b[0]) - /^(주민|외국인)등록번호$/.test(a[0]) || b[1] - a[1]).map(([k, n]) => '<span class="pv2-kind' + (/^(주민|외국인)등록번호$/.test(k) ? " red" : "") + '">' + esc(k) + " " + n + "</span>").join("") + "</div></div>" : '<div class="pv2-top ok"><b>' + (scanned ? "✅ 점검한 파일 " + scanned + "개에서 개인정보로 보이는 내용을 찾지 못했습니다" : "점검할 수 있는 파일이 없었습니다") + "</b></div>"));
+    for (const r of results) {
+      const d = h('<details class="pv2-file"' + (r.hits.length ? " open" : "") + '><summary><span class="fname"></span><span class="pv2-cnt"></span></summary><div class="pv2-list"></div></details>');
+      $(".fname", d).textContent = r.name;
+      const cnt = $(".pv2-cnt", d);
+      cnt.textContent = r.skip ? r.skip : r.hits.length ? r.hits.length + "곳" : "없음";
+      cnt.className = "pv2-cnt " + (r.skip ? "skip" : r.hits.length ? "hit" : "none");
+      const list2 = $(".pv2-list", d);
+      const by = /* @__PURE__ */ new Map();
+      for (const x of r.hits) (by.get(x.k) || by.set(x.k, []).get(x.k)).push(x);
+      for (const [k, arr] of by) {
+        list2.appendChild(h('<p class="pv2-k' + (arr[0].lv === 2 ? " red" : "") + '">' + esc(k) + " " + arr.length + "곳</p>"));
+        for (const x of arr.slice(0, 30)) {
+          const row2 = h('<div class="pv2-hit"><span class="pv2-loc"></span><span class="pv2-show"></span></div>');
+          $(".pv2-loc", row2).textContent = x.loc;
+          $(".pv2-show", row2).textContent = x.show;
+          list2.appendChild(row2);
+        }
+        if (arr.length > 30) list2.appendChild(h('<p class="muted small">외 ' + (arr.length - 30) + "곳</p>"));
+      }
+      body.appendChild(d);
+    }
+    body.appendChild(h('<p class="muted small">찾기만 합니다 — 지우거나 가리지는 않아요. 이름만 적힌 명단, 스캔한 문서·사진 속 글자는 찾지 못합니다. 파일은 이 PC 밖으로 나가지 않고, 화면에는 가운데를 가려서 보여 줍니다.</p>'));
+    const asText = () => ["개인정보 점검 결과 (" + todayStr() + ")"].concat(results.map((r) => "· " + r.name + ": " + (r.skip ? r.skip : r.hits.length ? [...new Set(r.hits.map((x) => x.k))].map((k) => k + " " + r.hits.filter((x) => x.k === k).length + "곳").join(", ") : "없음")).concat(results.flatMap((r) => r.hits.map((x) => "  - " + r.name + (x.loc ? " " + x.loc : "") + " [" + x.k + "] " + x.show)))).join("\n");
+    return openModal({
+      title: "🔎 보내기 전 개인정보 점검",
+      body,
+      wide: true,
+      focus: false,
+      buttons: [{ label: "결과 복사", onClick: async () => {
+        await copyText(asText());
+        toast("점검 결과를 복사했어요(가린 채로).");
+        return false;
+      } }, { label: "닫기", kind: "primary", value: null }]
+    });
+  }
+  // ───────────────────────────────────────────── ④ 사진대지
+  var PS_FONT = '"Malgun Gothic","맑은 고딕","Noto Sans KR","Noto Sans CJK KR",sans-serif';
+  var CAMERA_NAME = /^(?:IMG|DSC|DSCN|DSCF|PXL|MVIMG|KakaoTalk|Screenshot|스크린샷|캡처|photo|image|사진|P\d|[\d\s._()-]+$)/i;
+  var photoCaption = (name) => CAMERA_NAME.test(baseName(name)) ? "" : baseName(name).replace(/_/g, " ").trim();
+  async function photoCanvas(file, max = 1200) {
+    const bmp = await createImageBitmap(file);
+    const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
+    const cv = document.createElement("canvas");
+    cv.width = Math.max(1, Math.round(bmp.width * k));
+    cv.height = Math.max(1, Math.round(bmp.height * k));
+    const cx = cv.getContext("2d");
+    cx.fillStyle = "#fff";
+    cx.fillRect(0, 0, cv.width, cv.height);
+    cx.drawImage(bmp, 0, 0, cv.width, cv.height);
+    bmp.close && bmp.close();
+    return cv;
+  }
+  function fitText(cx, s, maxW, size, min, weight) {
+    let fs = size;
+    for (; fs > min; fs -= 2) {
+      cx.font = weight + " " + fs + "px " + PS_FONT;
+      if (cx.measureText(s).width <= maxW) return s;
+    }
+    cx.font = weight + " " + min + "px " + PS_FONT;
+    let t2 = s;
+    while (t2.length > 1 && cx.measureText(t2 + "…").width > maxW) t2 = t2.slice(0, -1);
+    return t2 === s ? s : t2 + "…";
+  }
+  // A4 세로 한 쪽(150dpi)을 그립니다. items: [{ cv, cap }]
+  function drawPhotoPage(cv, items, o, pageNo, pages) {
+    const W = 1240, H = 1754, M = 76;
+    cv.width = W;
+    cv.height = H;
+    const cx = cv.getContext("2d");
+    cx.fillStyle = "#fff";
+    cx.fillRect(0, 0, W, H);
+    let top = M;
+    if (o.title) {
+      cx.fillStyle = "#111827";
+      cx.textAlign = "center";
+      cx.textBaseline = "middle";
+      const t2 = fitText(cx, o.title, W - M * 2, 42, 24, "700");
+      cx.fillText(t2, W / 2, M + 24);
+      cx.fillStyle = "#111827";
+      cx.fillRect(M, M + 62, W - M * 2, 3);
+      top = M + 92;
+    }
+    const cols = o.per === 2 ? 1 : 2, rows = o.per === 6 ? 3 : 2;
+    const gap = 26, foot = pages > 1 ? 44 : 0;
+    const cw = (W - M * 2 - gap * (cols - 1)) / cols, ch = (H - top - M - foot - gap * (rows - 1)) / rows;
+    const capH = o.capOn ? 52 : 0;
+    items.forEach((it, i) => {
+      const x = M + i % cols * (cw + gap), y = top + Math.floor(i / cols) * (ch + gap), bh = ch - capH;
+      const iw = it.cv.width, ih = it.cv.height;
+      cx.save();
+      cx.beginPath();
+      cx.rect(x, y, cw, bh);
+      cx.clip();
+      if (o.fit === "cover") {
+        const k = Math.max(cw / iw, bh / ih);
+        cx.drawImage(it.cv, x + (cw - iw * k) / 2, y + (bh - ih * k) / 2, iw * k, ih * k);
+      } else {
+        cx.fillStyle = "#f3f4f6";
+        cx.fillRect(x, y, cw, bh);
+        const k = Math.min((cw - 12) / iw, (bh - 12) / ih);
+        cx.drawImage(it.cv, x + (cw - iw * k) / 2, y + (bh - ih * k) / 2, iw * k, ih * k);
+      }
+      cx.restore();
+      cx.strokeStyle = "#9ca3af";
+      cx.lineWidth = 2;
+      cx.strokeRect(x, y, cw, ch);
+      if (o.capOn) {
+        cx.beginPath();
+        cx.moveTo(x, y + bh);
+        cx.lineTo(x + cw, y + bh);
+        cx.stroke();
+        if (it.cap) {
+          cx.fillStyle = "#111827";
+          cx.textAlign = "center";
+          cx.textBaseline = "middle";
+          cx.fillText(fitText(cx, it.cap, cw - 28, 26, 18, "500"), x + cw / 2, y + bh + capH / 2 + 1);
+        }
+      }
+    });
+    if (pages > 1) {
+      cx.fillStyle = "#6b7280";
+      cx.textAlign = "center";
+      cx.textBaseline = "middle";
+      cx.font = "500 20px " + PS_FONT;
+      cx.fillText(pageNo + " / " + pages, W / 2, H - M + 6);
+    }
+  }
+  async function openPhotoSheet(files2) {
+    if (!files2.length) return;
+    const coll2 = new Intl.Collator("ko", { numeric: true });
+    const items = files2.slice().sort((a, b) => coll2.compare(a.name, b.name)).map((f) => ({ file: f, cap: photoCaption(f.name), cv: null }));
+    const o = { per: 4, title: "", capOn: true, fit: "contain" };
+    let page = 0;
+    const body = h(`<div class="ps">
+      <div class="ps-left">
+        <label class="lbl">제목 <small class="muted">비우면 제목 없이</small></label><input class="inp" data-title placeholder="예) 2026 학교체육 담당자 협의회">
+        <div class="row gap wrap ps-opt">
+          <label class="row gap">한 쪽에 <select class="inp sm" data-per><option value="2">2장</option><option value="4" selected>4장</option><option value="6">6장</option></select></label>
+          <label class="row gap"><select class="inp sm" data-fit><option value="contain">사진 안 자름</option><option value="cover">칸 채우기(가장자리 잘림)</option></select></label>
+          <label class="row gap"><input type="checkbox" data-cap checked> 사진 설명</label>
+        </div>
+        <div class="ps-list" data-list></div>
+      </div>
+      <div class="ps-right"><canvas class="ps-canvas"></canvas>
+        <div class="row gap ps-nav"><button class="btn sm" data-prev>◀</button><span data-pg class="muted small"></span><button class="btn sm" data-next>▶</button></div>
+        <p class="muted small" data-note></p></div>
+    </div>`);
+    const cvEl = $(".ps-canvas", body), noteEl = $("[data-note]", body);
+    const pages = () => Math.max(1, Math.ceil(items.length / o.per));
+    const ready = async (list2) => {
+      for (const it of list2) {
+        if (!it.p) it.p = photoCanvas(it.file).then((cv) => {
+          it.cv = cv;
+        }, () => {
+          it.bad = true;
+        });
+        await it.p;
+      }
+      const bad = items.filter((it) => it.bad);
+      if (bad.length) {
+        bad.forEach((it) => items.splice(items.indexOf(it), 1));
+        toast("열지 못한 사진 " + bad.length + "장은 뺐어요.", 4e3);
+        drawList();
+        later();
+      }
+    };
+    let seq2 = 0;
+    const drawPage = async () => {
+      const my = ++seq2;
+      let slice;
+      for (; ; ) {
+        page = Math.max(0, Math.min(page, pages() - 1));
+        slice = items.slice(page * o.per, page * o.per + o.per);
+        if (slice.every((it) => it.cv)) break;
+        await ready(slice);
+      }
+      if (my !== seq2) return;
+      drawPhotoPage(cvEl, slice, o, page + 1, pages());
+      $("[data-pg]", body).textContent = page + 1 + " / " + pages() + "쪽 · 사진 " + items.length + "장";
+      $("[data-prev]", body).disabled = page <= 0;
+      $("[data-next]", body).disabled = page >= pages() - 1;
+    };
+    const drawList = () => {
+      const box = $("[data-list]", body);
+      box.innerHTML = "";
+      items.forEach((it, i) => {
+        const row2 = h('<div class="ps-row"><span class="ps-no">' + (i + 1) + '</span><input class="inp sm" placeholder="설명 없음"><button class="icon-btn" data-up title="위로">▲</button><button class="icon-btn" data-dn title="아래로">▼</button><button class="icon-btn" data-rm title="빼기">✕</button></div>');
+        const inp = $("input", row2);
+        inp.value = it.cap;
+        inp.title = it.file.name;
+        inp.oninput = () => {
+          it.cap = inp.value;
+          later();
+        };
+        inp.onfocus = () => {
+          const p = Math.floor(i / o.per);
+          if (p !== page) {
+            page = p;
+            drawPage();
+          }
+        };
+        $("[data-up]", row2).onclick = () => {
+          if (i > 0) {
+            [items[i - 1], items[i]] = [items[i], items[i - 1]];
+            drawList();
+            drawPage();
+          }
+        };
+        $("[data-dn]", row2).onclick = () => {
+          if (i < items.length - 1) {
+            [items[i + 1], items[i]] = [items[i], items[i + 1]];
+            drawList();
+            drawPage();
+          }
+        };
+        $("[data-rm]", row2).onclick = () => {
+          if (items.length <= 1) return;
+          items.splice(i, 1);
+          drawList();
+          drawPage();
+        };
+        box.appendChild(row2);
+      });
+    };
+    const later = debounce(drawPage, 200);
+    $("[data-title]", body).oninput = (e) => {
+      o.title = e.target.value.trim();
+      later();
+    };
+    $("[data-per]", body).onchange = (e) => {
+      o.per = +e.target.value;
+      page = 0;
+      drawPage();
+    };
+    $("[data-fit]", body).onchange = (e) => {
+      o.fit = e.target.value;
+      drawPage();
+    };
+    $("[data-cap]", body).onchange = (e) => {
+      o.capOn = e.target.checked;
+      drawPage();
+    };
+    $("[data-prev]", body).onclick = () => {
+      page = Math.max(0, page - 1);
+      drawPage();
+    };
+    $("[data-next]", body).onclick = () => {
+      page = Math.min(pages() - 1, page + 1);
+      drawPage();
+    };
+    drawList();
+    drawPage().then(() => ready(items.slice()));
+    const render = async (fn) => {
+      await ready(items.slice());
+      const n = pages(), cv = document.createElement("canvas");
+      for (let p = 0; p < n; p++) {
+        noteEl.textContent = "만드는 중 " + (p + 1) + "/" + n + "쪽";
+        drawPhotoPage(cv, items.slice(p * o.per, p * o.per + o.per), o, p + 1, n);
+        await fn(await new Promise((r) => cv.toBlob(r, "image/jpeg", 0.9)), p);
+      }
+      noteEl.textContent = "";
+    };
+    const stem = () => safeName("사진대지_" + (o.title || todayStr().replace(/-/g, "")));
+    return openModal({
+      title: "📸 사진대지 만들기",
+      body,
+      wide: true,
+      focus: false,
+      buttons: [{ label: "닫기", value: null }, { label: "쪽마다 이미지로", onClick: async () => {
+        const outs = [];
+        await render(async (blob, p) => outs.push({ blob, name: stem() + "_" + String(p + 1).padStart(2, "0") + ".jpg" }));
+        await outputs(outs);
+        toast("이미지 " + outs.length + "장을 저장했어요.");
+        return false;
+      } }, { label: "PDF로 저장", kind: "primary", onClick: async () => {
+        const { PDFDocument } = window.PDFLib;
+        const doc = await PDFDocument.create();
+        await render(async (blob) => {
+          const img2 = await doc.embedJpg(new Uint8Array(await blob.arrayBuffer()));
+          doc.addPage([595.28, 841.89]).drawImage(img2, { x: 0, y: 0, width: 595.28, height: 841.89 });
+        });
+        download(new Blob([await doc.save()], { type: "application/pdf" }), stem() + ".pdf");
+        toast("사진대지 PDF를 저장했어요.");
+        return false;
+      } }]
+    });
+  }
+  // ───────────────────────────────────────────── ⑤ PDF → 이미지
+  async function pdfToImages(file, o, note = () => {
+  }) {
+    const lib = await pdfjs();
+    let pdf;
+    try {
+      pdf = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+    } catch (e) {
+      throw new Error(file.name + ": " + (e && e.name === "PasswordException" ? "암호가 걸려 있어 열지 못했어요" : "PDF를 열지 못했어요"));
+    }
+    const n = pdf.numPages, list2 = [];
+    if (o.ranges && o.ranges.trim()) {
+      const rs = parseRanges(o.ranges, n);
+      if (!rs.length) throw new Error("쪽 범위를 알아보지 못했어요. 예) 1-3, 5");
+      for (const [a, b] of rs) for (let i = a; i <= b; i++) if (!list2.includes(i)) list2.push(i);
+    } else for (let i = 1; i <= n; i++) list2.push(i);
+    const w = Math.max(2, String(n).length), outs = [];
+    for (const p of list2) {
+      note(file.name + " · " + (outs.length + 1) + "/" + list2.length + "쪽");
+      const pg = await pdf.getPage(p);
+      const v1 = pg.getViewport({ scale: 1 });
+      let sc = o.dpi / 72;
+      const longest = Math.max(v1.width, v1.height) * sc;
+      if (longest > 5e3) sc *= 5e3 / longest;
+      const vp = pg.getViewport({ scale: sc });
+      const cv = document.createElement("canvas");
+      cv.width = Math.round(vp.width);
+      cv.height = Math.round(vp.height);
+      const cx = cv.getContext("2d");
+      cx.fillStyle = "#fff";
+      cx.fillRect(0, 0, cv.width, cv.height);
+      await pg.render({ canvasContext: cx, viewport: vp }).promise;
+      const blob = await new Promise((r) => cv.toBlob(r, o.type === "png" ? "image/png" : "image/jpeg", 0.92));
+      outs.push({ blob, name: baseName(file.name) + "_" + String(p).padStart(w, "0") + (o.type === "png" ? ".png" : ".jpg") });
+      cv.width = cv.height = 0;
+    }
+    return outs;
+  }
+  async function openPdfToImg(files2) {
+    if (!files2.length) return;
+    const one = files2.length === 1;
+    const body = h(`<div class="p2i">
+      <p class="muted small">PDF ${files2.length}개 — 쪽마다 이미지 한 장으로 뽑습니다. 4장 이상이면 zip 하나로 받습니다.</p>
+      <div class="row gap wrap">
+        <label class="row gap">형식 <select class="inp sm" data-type><option value="jpg">JPG (작게)</option><option value="png">PNG (글자 또렷)</option></select></label>
+        <label class="row gap">선명도 <select class="inp sm" data-dpi><option value="100">보통</option><option value="150" selected>좋음</option><option value="200">아주 좋음</option></select></label>
+      </div>
+      ${one ? '<label class="lbl">쪽 범위 <small class="muted">비우면 전체 · 예) 1-3, 5</small></label><input class="inp" data-range style="width:100%">' : ""}
+      <p class="prog muted" data-note></p>
+    </div>`);
+    return openModal({
+      title: "🌄 PDF → 이미지",
+      body,
+      focus: false,
+      buttons: [{ label: "닫기", value: null }, { label: "이미지로 뽑기", kind: "primary", onClick: async (b) => {
+        const noteEl = $("[data-note]", b);
+        const o = { type: $("[data-type]", b).value, dpi: +$("[data-dpi]", b).value, ranges: one ? $("[data-range]", b).value : "" };
+        const outs = [], fails = [];
+        for (const f of files2) {
+          try {
+            outs.push(...await pdfToImages(f, o, (m) => {
+              noteEl.textContent = m;
+            }));
+          } catch (e) {
+            fails.push(e.message || String(e));
+          }
+        }
+        noteEl.textContent = (outs.length ? "✅ 이미지 " + outs.length + "장" + (outs.length > 3 ? " (zip 하나로 받습니다)" : "") : "") + (fails.length ? "\n⚠ " + fails.join("\n⚠ ") : "");
+        if (outs.length) await outputs(outs);
+        return false;
+      } }]
+    });
+  }
+  // ───────────────────────────────────────────── ⑥ 붙임 목록
+  // 파일 이름 → 문서 이름: 확장자·앞 번호·'붙임1_'·끝의 (1)·최종 따위를 뗍니다
+  function attachName(name) {
+    let s = baseName(name).trim().replace(/^(?:붙임|첨부|별첨)(?:\s*\d+\s*[._)\-:]?\s*|\s*[._)\-:]\s*|\s+)/, "").replace(/^\(?\d{1,2}\)?[._)\-]\s*|^0\d\s+/, "");
+    s = s.replace(/_/g, " ").replace(/\s+/g, " ").trim();
+    s = s.replace(/\s*\(\d+\)$/, "").replace(/[\s\-]*\(?(?:최종본?|수정본|진짜최종|final)\)?\d*$/i, "").trim();
+    return s || baseName(name);
+  }
+  function attachText(list2) {
+    const L2 = list2.filter((x) => x.name.trim());
+    if (!L2.length) return "";
+    if (L2.length === 1) return "붙임  " + L2[0].name.trim() + " " + (L2[0].n || 1) + "부.  끝.";
+    return L2.map((x, i) => (i ? "      " : "붙임  ") + (i + 1) + ". " + x.name.trim() + " " + (x.n || 1) + "부." + (i === L2.length - 1 ? "  끝." : "")).join("\n");
+  }
+  async function openAttachList(files2) {
+    const list2 = files2.map((f) => ({ name: attachName(f.name), n: 1 }));
+    const body = h(`<div class="al">
+      <p class="muted small">파일 이름을 문서 이름으로 다듬었습니다. 고칠 곳만 고치고 복사해서 공문 끝에 붙이세요.</p>
+      <div class="al-list" data-list></div>
+      <pre class="al-out" data-out></pre>
+    </div>`);
+    const out = $("[data-out]", body);
+    const show = () => {
+      out.textContent = attachText(list2);
+    };
+    const draw = () => {
+      const box = $("[data-list]", body);
+      box.innerHTML = "";
+      list2.forEach((x, i) => {
+        const row2 = h('<div class="al-row"><span class="al-no">' + (i + 1) + '</span><input class="inp sm" data-n><input class="inp sm al-cnt" type="number" min="1" max="99" title="부수"><span class="muted small">부</span><button class="icon-btn" data-up title="위로">▲</button><button class="icon-btn" data-dn title="아래로">▼</button><button class="icon-btn" data-rm title="빼기">✕</button></div>');
+        const nm = $("[data-n]", row2), cnt = $(".al-cnt", row2);
+        nm.value = x.name;
+        cnt.value = x.n;
+        nm.oninput = () => {
+          x.name = nm.value;
+          show();
+        };
+        cnt.oninput = () => {
+          x.n = Math.max(1, Math.min(99, +cnt.value || 1));
+          show();
+        };
+        $("[data-up]", row2).onclick = () => {
+          if (i > 0) {
+            [list2[i - 1], list2[i]] = [list2[i], list2[i - 1]];
+            draw();
+          }
+        };
+        $("[data-dn]", row2).onclick = () => {
+          if (i < list2.length - 1) {
+            [list2[i + 1], list2[i]] = [list2[i], list2[i + 1]];
+            draw();
+          }
+        };
+        $("[data-rm]", row2).onclick = () => {
+          list2.splice(i, 1);
+          draw();
+        };
+        box.appendChild(row2);
+      });
+      show();
+    };
+    draw();
+    return openModal({
+      title: "🧾 붙임 목록 만들기",
+      body,
+      focus: false,
+      buttons: [{ label: "닫기", value: null }, { label: "공문 작성으로 보내기", onClick: async () => {
+        const L2 = list2.filter((x) => x.name.trim());
+        if (!L2.length || !hooks.attachToGongmun) return false;
+        closeModals();
+        await hooks.attachToGongmun("붙임: " + L2.map((x, i) => (L2.length > 1 ? i + 1 + ". " : "") + x.name.trim() + " " + (x.n || 1) + "부").join(", "));
+        toast("공문 작성 ③ 담을 내용에 붙임을 넣었어요.", 4e3);
+      } }, { label: "복사", kind: "primary", onClick: async () => {
+        const t2 = attachText(list2);
+        if (!t2) return false;
+        await copyRich(t2);
+        toast("붙임 목록을 복사했어요.");
+        return false;
+      } }]
+    });
+  }
+  // ───────────────────────────────────────────── ⑦ PDF 암호 걸기·풀기 (AD 도우미)
+  async function pdfLockCall(file, pw, mode) {
+    const id = await upload(file);
+    const r = await fetch(base() + "/pdflock", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, pw, mode }) });
+    if (!r.ok) throw await err(r);
+    return { blob: await r.blob(), name: outName(r, baseName(file.name) + (mode === "lock" ? "_암호" : "_암호해제") + ".pdf"), weak: r.headers.get("X-Weak") === "1" };
+  }
+  function makePassword(n = 10) {
+    const A = "ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789";
+    const u = new Uint32Array(n);
+    crypto.getRandomValues(u);
+    return Array.from(u, (x) => A[x % A.length]).join("");
+  }
+  async function isLockedPdf(file) {
+    try {
+      await window.PDFLib.PDFDocument.load(await file.arrayBuffer());
+      return false;
+    } catch (e) {
+      return /encrypt/i.test(String(e && e.message));
+    }
+  }
+  async function openPdfLock(files2) {
+    if (!files2.length) return;
+    const info = await ping(true);
+    if (!info) {
+      toast("PDF 암호는 AD 도우미가 켜져 있어야 해요.", 5e3);
+      return;
+    }
+    if (!info.pdflock) {
+      toast("AD 도우미가 예전 버전이에요(지금 v" + info.version + "). 잠시 뒤 저절로 새 버전이 되고, 급하면 파일 도구 아래 [AD 도우미 받기]로 다시 받아 주세요.", 8e3);
+      return;
+    }
+    let locked = 0;
+    for (const f of files2) if (await isLockedPdf(f)) locked++;
+    let mode = locked === files2.length ? "unlock" : "lock";
+    const body = h(`<div class="pl">
+      <div class="seg" data-mode><button data-m="lock">🔒 암호 걸기</button><button data-m="unlock">🔓 암호 풀기</button></div>
+      <p class="muted small" data-info></p>
+      <label class="lbl">암호</label>
+      <div class="row gap"><input class="inp grow" data-pw autocomplete="off" spellcheck="false"><button class="btn" data-gen>자동 만들기</button></div>
+      <p class="prog muted" data-note></p>
+      <div class="pl-done" data-done hidden></div>
+    </div>`);
+    const pw = $("[data-pw]", body), noteEl = $("[data-note]", body), doneEl = $("[data-done]", body);
+    const drawMode = () => {
+      $$("[data-m]", body).forEach((b) => b.classList.toggle("on", b.dataset.m === mode));
+      $("[data-gen]", body).hidden = mode !== "lock";
+      $("[data-info]", body).textContent = mode === "lock" ? "PDF " + files2.length + "개에 여는 암호를 겁니다(AES-256). 내 PC의 AD 도우미가 처리하고, 암호는 어디에도 저장하지 않습니다." + (locked ? " 이미 암호가 걸린 파일 " + locked + "개는 건너뜁니다." : "") : "암호를 아는 PDF의 암호를 없앤 사본을 만듭니다.";
+      pw.placeholder = mode === "lock" ? "8자 이상을 권합니다" : "걸려 있는 암호";
+    };
+    $$("[data-m]", body).forEach((b) => b.onclick = () => {
+      mode = b.dataset.m;
+      drawMode();
+    });
+    $("[data-gen]", body).onclick = () => {
+      pw.value = makePassword();
+      pw.select();
+    };
+    drawMode();
+    return openModal({
+      title: "🔒 PDF 암호 걸기·풀기",
+      body,
+      buttons: [{ label: "닫기", value: null }, { label: "실행", kind: "primary", onClick: async () => {
+        const p = pw.value;
+        if (mode === "lock" && p.length < 4) {
+          toast("암호를 4자 이상 넣어 주세요.");
+          return false;
+        }
+        if (mode === "unlock" && !p) {
+          toast("걸려 있는 암호를 넣어 주세요.");
+          return false;
+        }
+        const outs = [], lines2 = [];
+        let weak = false;
+        for (let i = 0; i < files2.length; i++) {
+          const f = files2[i];
+          noteEl.textContent = (mode === "lock" ? "암호 거는 중 " : "암호 푸는 중 ") + (i + 1) + "/" + files2.length + " · " + f.name;
+          try {
+            const r = await pdfLockCall(f, p, mode);
+            weak = weak || r.weak;
+            outs.push(r);
+            lines2.push("✅ " + f.name + " → " + r.name);
+          } catch (e) {
+            lines2.push("⚠ " + f.name + ": " + String(e.message || e).replace(/^한글 도우미 오류: /, ""));
+          }
+        }
+        noteEl.textContent = lines2.join("\n");
+        if (outs.length) {
+          await outputs(outs);
+          if (mode === "lock") {
+            doneEl.hidden = false;
+            doneEl.innerHTML = '<b>암호</b><code></code><button class="btn sm">복사</button><p class="muted small">암호는 파일과 다른 길(메신저·전화)로 알려 주세요. 이 창을 닫으면 다시 볼 수 없습니다.' + (weak ? " 이 PC의 도우미에 최신 암호 도구가 없어 옛 방식(RC4)으로 걸었습니다." : "") + "</p>";
+            $("code", doneEl).textContent = p;
+            $("button", doneEl).onclick = async () => {
+              await copyText(p);
+              toast("암호를 복사했어요.");
+            };
+          }
+        }
+        return false;
+      } }]
+    });
+  }
+  // ───────────────────────────────────────────── 파일 도구 화면의 도구 단추: 누르면 파일부터 고릅니다
+  var TOOL_HINT = {
+    xlsMerge: "엑셀(.xlsx)·CSV 파일을 2개 이상 골라 주세요.",
+    toCollect: "진행 중인 취합이 없어요. [제출·취합 현황]에서 새 취합을 먼저 만들어 주세요.",
+    privacy: "한글·PDF·엑셀·워드 파일을 골라 주세요.",
+    photoSheet: "사진 파일을 골라 주세요.",
+    pdfToImg: "PDF 파일을 골라 주세요.",
+    pdfLock: "PDF 파일을 골라 주세요.",
+    pdfEdit: "PDF 파일을 하나만 골라 주세요."
+  };
+  function wireTools(el) {
+    $$("[data-tool]", el).forEach((b) => b.onclick = async () => {
+      const key = b.dataset.tool;
+      if (key === "toCollect" && !liveCollects().length) {
+        toast(TOOL_HINT.toCollect, 5e3);
+        return;
+      }
+      const f = await pickFiles(b.dataset.accept || "");
+      if (!f.length) return;
+      const ok = !key || actionsFor(f).some((a) => a.key === key);
+      if (!ok) toast(TOOL_HINT[key] || "고른 파일로는 이 작업을 할 수 없어요.", 5e3);
+      openFileActions(f, ok ? key : "");
+    });
   }
 
   // js/app.js
