@@ -594,3 +594,147 @@ body.native-av #avatar, body.native-av .av-panel:not(.in-pip), body.native-av [d
 .report .seg { display: flex; gap: 4px; flex-wrap: wrap }
 .rp-out { width: 100%; font-family: inherit; line-height: 1.7; font-size: 1em; white-space: pre }
 .rp-stat { margin: 10px 0 4px }
+
+/* ============================================================
+   v1.1 — 화면 다듬기 · 새 기능(폴더 정리 · 검색 · 휴지통 · 반복 예정)
+   ============================================================ */
+body { font-family: "Pretendard Variable", "Pretendard", "맑은 고딕", "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif }
+:where(a, button, summary, [tabindex]):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+::selection { background: color-mix(in srgb, var(--accent) 26%, transparent) }
+#main, #nav, .modal-body, .sr-list { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--sub) 40%, transparent) transparent }
+.page-head p, .card > p, .item-title, .modal-body p { word-break: keep-all; overflow-wrap: anywhere }
+.nav-btn { transition: background .12s, color .12s }
+.btn.primary { box-shadow: 0 1px 2px color-mix(in srgb, var(--accent) 30%, transparent) }
+.btn.primary:disabled { box-shadow: none }
+.progress i { transition: width .35s ease }
+.item { transition: border-color .12s }
+.item:hover { border-color: color-mix(in srgb, var(--accent) 32%, var(--border)) }
+.chk { display: grid; place-items: center; transition: background .15s, border-color .15s, transform .1s }
+.chk:active { transform: scale(.86) }
+.dd, .clock, .cal-d .n { font-variant-numeric: tabular-nums }
+.modal { animation: adIn .14s ease-out }
+@keyframes adIn { from { opacity: 0; transform: translateY(6px) } }
+@keyframes adSpin { to { transform: rotate(360deg) } }
+@keyframes adPop { 0% { border-color: var(--accent); background: var(--soft2) } 55% { transform: scale(1.045) } 100% { transform: scale(1) } }
+
+/* 머리줄 — 검색 단추 */
+.search-btn { min-width: 168px; justify-content: flex-start; gap: 8px; color: var(--sub); background: var(--bg); font-weight: 500 }
+.search-btn span { flex: 1; text-align: left }
+.search-btn kbd { font-family: inherit; font-size: .78em; font-weight: 600; line-height: 1.5; padding: 0 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--card); color: var(--sub) }
+@media (max-width: 1180px) { .search-btn { min-width: 0 } .search-btn kbd { display: none } }
+body.phone .search-btn { min-width: 0 }
+body.phone .search-btn span, body.phone .search-btn kbd { display: none }
+
+/* 홈 — 오늘 날짜 한 장(일력) + 인사 + 바로가기 */
+.hero { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 22px; align-items: center; padding: 18px 22px; color: var(--fg); background: color-mix(in srgb, var(--accent) 6%, var(--card)); border: 1px solid color-mix(in srgb, var(--accent) 20%, var(--border)); box-shadow: var(--shadow) }
+.daypage { display: flex; flex-direction: column; width: 112px; padding: 0; border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border)); border-radius: 14px; background: var(--card); overflow: hidden; text-align: center; box-shadow: 0 6px 16px color-mix(in srgb, var(--accent) 14%, transparent); transition: transform .15s }
+.daypage:hover { transform: translateY(-2px) }
+.dp-top { background: var(--accent); color: #fff; font-size: .78em; font-weight: 700; padding: 5px 0 4px }
+.dp-day { font-size: 3.1em; font-weight: 800; line-height: 1.1; letter-spacing: -.04em; font-variant-numeric: tabular-nums; padding-top: 3px }
+.dp-wd { font-size: .8em; font-weight: 700; color: var(--sub); padding: 0 6px 9px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.daypage.sun .dp-day, .daypage.sun .dp-wd { color: var(--danger) }
+.daypage.sat .dp-day, .daypage.sat .dp-wd { color: var(--accent) }
+.hero-main { min-width: 0 }
+.hero-date { color: var(--accent); font-weight: 700; font-size: .9em; opacity: 1 }
+.hero h2 { color: var(--fg); margin: 2px 0 12px; font-size: 1.5em; word-break: keep-all }
+.stats { gap: 8px }
+.stats span, .stats button { display: inline-flex; align-items: baseline; gap: 6px; background: var(--card); border: 1px solid var(--border); color: var(--fg); padding: 6px 13px }
+.stats b { font-size: 1.4em; font-weight: 800; margin: 0; color: var(--accent); font-variant-numeric: tabular-nums }
+.stats button:hover { background: var(--soft); border-color: var(--accent); transform: none }
+.stats .red { background: color-mix(in srgb, var(--danger) 8%, var(--card)); border-color: color-mix(in srgb, var(--danger) 38%, var(--border)) }
+.stats .red b { color: var(--danger) }
+.stats button.red:hover { background: color-mix(in srgb, var(--danger) 15%, var(--card)); border-color: var(--danger) }
+.hero-links { display: grid; grid-template-columns: repeat(5, 92px); gap: 8px }
+.hero-links .tile { width: auto; align-items: center; text-align: center; gap: 3px; padding: 11px 6px 9px; border: 1px solid var(--border); background: var(--card); color: var(--fg); border-radius: 12px; transition: border-color .12s, background .12s }
+.hero-links .tile:hover { background: var(--soft); border-color: var(--accent) }
+.hero-links .tile span { font-size: 1.5em; line-height: 1.15 }
+.hero-links .tile b { font-size: .86em; white-space: nowrap }
+.hero-links .tile small { display: none }
+@media (max-width: 1340px) {
+  .hero { grid-template-columns: auto minmax(0, 1fr) }
+  .hero-links { grid-column: 1 / -1; grid-template-columns: repeat(5, minmax(0, 1fr)) }
+  .hero-links .tile { flex-direction: row; justify-content: center; gap: 8px; padding: 9px 6px }
+}
+body.phone .hero { grid-template-columns: auto minmax(0, 1fr); gap: 14px; padding: 14px }
+body.phone .daypage { width: 82px }
+body.phone .dp-day { font-size: 2.3em }
+body.phone .hero h2 { font-size: 1.12em; margin-bottom: 8px }
+body.phone .stats button { padding: 4px 9px }
+
+/* 빈 화면 */
+.empty-state { display: flex; align-items: center; gap: 14px; padding: 12px 6px }
+.empty-state img { height: 84px; width: auto; flex: none }
+.empty-state b { display: block }
+.empty-state p { margin: 2px 0 0 }
+.memo-grid > .empty-state, .snip-grid > .empty-state { grid-column: 1 / -1 }
+
+/* 반복 예정(아직 만들어지지 않은 앞날의 회차) */
+.ev.ghost { background: transparent; outline: 1px dashed color-mix(in srgb, var(--sub) 55%, transparent); outline-offset: -1px; color: var(--sub) }
+.item.ghost { border-style: dashed; background: transparent }
+.item.ghost .item-title { color: var(--sub); font-weight: 600 }
+.ghost-ic { grid-area: chk; text-align: center; font-size: .9em; margin-top: 3px }
+
+/* 휴지통 · 알림 안내 */
+.trash-row .item-in { grid-template-columns: auto minmax(0, 1fr) auto; align-items: center }
+.trash-row .pill { grid-area: chk }
+.trash-row .item-side { gap: 6px }
+.notify-ask { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 14px; border-color: color-mix(in srgb, var(--warn) 40%, var(--border)); background: color-mix(in srgb, var(--warn) 6%, var(--card)); box-shadow: none }
+
+/* 통합 검색 */
+.search-box { display: flex; flex-direction: column; gap: 10px; min-height: 300px }
+.sr-in { display: flex; align-items: center; gap: 8px; border: 1px solid var(--border); border-radius: 12px; padding: 0 12px; background: var(--card) }
+.sr-in:focus-within { border-color: var(--accent); outline: 2px solid color-mix(in srgb, var(--accent) 30%, transparent) }
+.sr-in input.inp { flex: 1; border: none; outline: none; height: 44px; background: transparent; padding: 0; font-size: 1.05em }
+.sr-list { max-height: 52vh; overflow-y: auto; display: flex; flex-direction: column; gap: 2px }
+.sr-g { font-size: .78em; font-weight: 700; color: var(--sub); padding: 8px 6px 2px }
+.sr-row { display: grid; grid-template-columns: 30px minmax(0, 1fr); align-items: center; gap: 8px; width: 100%; text-align: left; border: none; background: transparent; border-radius: 10px; padding: 7px 8px }
+.sr-row.on { background: var(--soft2) }
+.sr-row.done b { text-decoration: line-through; opacity: .6 }
+.sr-ic { text-align: center; font-size: 1.1em }
+.sr-t { min-width: 0 }
+.sr-t b, .sr-t small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.sr-t b { font-weight: 650 }
+.sr-t small { color: var(--sub) }
+.sr-tip { padding: 18px 8px; margin: 0 }
+.sr-hint { margin: 0; text-align: right }
+
+/* 폴더 정리 */
+.tidy-card h3 small { margin-left: 6px }
+.tidy-top { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 6px 0 12px }
+.tidy-folders { display: flex; flex-direction: column; gap: 6px }
+.tidy-f { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto auto auto auto; align-items: center; gap: 8px; border: 1px solid var(--border); border-radius: 12px; padding: 9px 10px; background: var(--card) }
+.tidy-f.gone { opacity: .6 }
+.tf-ic { font-size: 1.5em; text-align: center }
+.tf-main { min-width: 0 }
+.tf-main b, .tf-main small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.tf-path { color: var(--sub); font-size: .8em }
+.tidy-add { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px }
+.tidy-opts { display: flex; gap: 6px 20px; flex-wrap: wrap; margin-top: 10px; color: var(--sub) }
+.tidy-off p { margin: 0 0 10px }
+.pv-f h4 { margin: 0 0 8px }
+.pv-f h4 small { font-weight: 400; font-size: .8em }
+.pv-f + .pv-f { margin-top: 16px }
+.pv-cats { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px }
+.pv-cat { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; grid-template-areas: "ic name n" "ic s s"; column-gap: 8px; align-items: center; border: 1px solid var(--border); border-radius: 10px; padding: 7px 10px }
+.pv-cat span { grid-area: ic; font-size: 1.3em }
+.pv-cat b { grid-area: name }
+.pv-cat em { grid-area: n; font-style: normal; font-weight: 800; color: var(--accent) }
+.pv-cat small { grid-area: s; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.tidy-show { min-height: 250px; display: flex; flex-direction: column; gap: 12px }
+.ts-status { display: flex; align-items: center; gap: 10px; font-weight: 650 }
+.ts-status.done { font-size: 1.08em }
+.ts-spin { width: 16px; height: 16px; flex: none; border-radius: 50%; border: 2px solid var(--soft2); border-top-color: var(--accent); animation: adSpin .7s linear infinite }
+.ts-bins { display: grid; grid-template-columns: repeat(auto-fill, minmax(158px, 1fr)); gap: 8px }
+.ts-bin { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center; gap: 6px; border: 1px solid var(--border); border-radius: 12px; padding: 9px 11px; background: var(--card) }
+.ts-bin.pop { animation: adPop .24s ease-out }
+.ts-bin .ts-ic { font-size: 1.45em }
+.ts-bin b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.ts-bin em { font-style: normal; font-weight: 800; font-size: 1.15em; color: var(--accent); font-variant-numeric: tabular-nums }
+.ts-ticker { min-height: 1.5em; color: var(--sub); font-size: .86em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.ts-sum ul { margin: 0 0 6px; padding-left: 18px }
+.ts-sum p { margin: 4px 0 }
+@media (max-width: 820px) { .tidy-f { grid-template-columns: 30px minmax(0, 1fr) auto auto } .tidy-f [data-pv] { display: none } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important }
+}

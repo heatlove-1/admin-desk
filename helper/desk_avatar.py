@@ -22,6 +22,10 @@ try:
     import desk_tools
 except Exception:          # 파일 작업 모듈이 없으면 예전처럼 AD로 넘김
     desk_tools = None
+try:
+    import desk_tidy       # 폴더 정리
+except Exception:
+    desk_tidy = None
 
 KEY = "#ff00fe"                 # 이 색은 투명하게 보입니다
 KEY_RGB = (255, 0, 254)
@@ -732,6 +736,13 @@ class Avatar:
                     self.show_result(job[1])
                 elif kind == "edufine":
                     self.edufine_alert(job[1])
+                elif kind == "tidy_pick":            # AD 화면의 [다른 폴더 고르기]: 폴더 고르기 창을 띄워 답을 돌려줌
+                    try:
+                        job[1]["path"] = self.pick_dir()
+                    finally:
+                        job[1]["ev"].set()
+                elif kind == "tidy_done":
+                    self.tidy_done(job[1])
                 elif kind == "fail":
                     self.busy = None
                     msg = job[1].replace("처리하지 못했어요.\n", "")
@@ -884,10 +895,18 @@ class Avatar:
                 auto = bool(self.b.autostart[0]())
             except Exception:
                 auto = False
+        tidy_items = []
+        if desk_tidy:
+            tidy_items.append(("🧹", "폴더 정리", self.tidy_start, "#f08c00"))
+            try:
+                if desk_tidy.listing().get("undo"):
+                    tidy_items.append(("↩", "방금 정리 되돌리기", self.tidy_undo, "#64748b"))
+            except Exception:
+                pass
         groups = [
             [("📋", "오늘 할 일 보기", self.open_panel, "#2563eb"),
              ("🖥", "AD 열기", lambda: self.go("home"), "#4f6bed"),
-             ("📥", "복사한 글 붙여 넣어 등록", self.paste_clip, "#0d9488")],
+             ("📥", "복사한 글 붙여 넣어 등록", self.paste_clip, "#0d9488")] + tidy_items,
             [("👦" if self.char == "f" else "👧", "바이브로 바꾸기" if self.char == "f" else "비비로 바꾸기", self.switch_char, "#a855f7"),
              ("↘", "오른쪽 아래로 옮기기", self.reset_pos, "#64748b"),
              ("🙈", "비서 숨기기", self.hide_me, "#64748b")]
@@ -1035,7 +1054,7 @@ class Avatar:
 
     def on_drop(self, files):
         _log("파일 받음: %d개" % len(files or []))
-        paths = []
+        paths, dirs = [], []
         for f in files:
             if isinstance(f, bytes):
                 try:
@@ -1044,10 +1063,101 @@ class Avatar:
                     f = f.decode("mbcs", "ignore")
             if os.path.isfile(f):
                 paths.append(f)
+            elif os.path.isdir(f):
+                dirs.append(f)
+        if not paths and dirs and desk_tidy:
+            self.tidy_offer(dirs[0])
+            return
         if not paths:
             self.say("폴더는 안 되고, 파일만 놓아 주세요.", 4, "sorry")
             return
         self.drop_menu(paths)
+
+    # ---------- 폴더 정리
+    def pick_dir(self):
+        """정리할 폴더 고르기 창(취소하면 None)."""
+        try:
+            from tkinter import filedialog
+            p = filedialog.askdirectory(parent=self.root, title="정리할 폴더 고르기", mustexist=True)
+            return p or None
+        except Exception as e:
+            _log("폴더 고르기 실패: %s" % e)
+            return None
+
+    def tidy_offer(self, path):
+        """끌어 놓은 폴더: 정리할지 한 번 묻습니다."""
+        why = desk_tidy.blocked_reason(path)
+        name = os.path.basename(path.rstrip("\\/")) or path
+        if why:
+            self.card("fail", "이 폴더는 정리할 수 없어요", note=why, sec=8, expr="sorry")
+            return
+        try:
+            moves, _skip = desk_tidy.plan(path, desk_tidy.conf()["opts"])
+        except Exception as e:
+            self.card("fail", "폴더를 읽지 못했어요", note=str(e)[:160], sec=8, expr="sorry")
+            return
+        if not moves:
+            self.card("ok", "이미 깔끔해요!", note="📁 %s 에는 흩어진 파일이 없어요." % name, sec=5, expr="ok")
+            return
+        rows = [("%s %s" % (c["icon"], c["name"]), "%d개" % c["count"]) for c in desk_tidy._cats(moves)[:4]]
+        self.card("busy", "📁 %s 정리할까요?" % name, rows, "흩어진 파일 %d개를 종류별 폴더로 옮겨요. 지우지 않고, 되돌릴 수 있어요." % len(moves),
+                  "🧹  정리 시작", lambda: self.tidy_run(path), 25, "point")
+
+    def tidy_start(self):
+        """메뉴의 [폴더 정리]: 등록한 폴더를 모두 정리. 처음이면 폴더부터 고릅니다."""
+        if self.busy:
+            self.say("지금 다른 일을 하고 있어요.\n끝나면 다시 눌러 주세요.", 4, "think")
+            return
+        try:
+            folders = [f for f in desk_tidy.conf()["folders"] if os.path.isdir(f.get("path", ""))]
+        except Exception:
+            folders = []
+        if not folders:
+            p = self.pick_dir()
+            if not p:
+                return
+            self.tidy_run(p)
+            return
+        self.tidy_run(None)
+
+    def tidy_run(self, path):
+        """path 가 있으면 그 폴더(등록해 둠), 없으면 등록한 폴더 전부."""
+        self.busy = "폴더 정리하는 중"
+        self._prog_at = 0
+        self.card("busy", self.busy + "…", note="흩어진 파일을 종류별 폴더로 옮기고 있어요", sec=900, expr="note")
+
+        def work():
+            try:
+                prog = lambda m: self.b.ui.put(("progress", m))
+                if path:
+                    f = desk_tidy.add_folder(path)
+                    runs = [desk_tidy.run(f["id"], prog)]
+                else:
+                    runs = desk_tidy.run_all(prog)
+                self.b.ui.put(("tidy_done", runs))
+            except Exception as e:
+                self.b.ui.put(("fail", "처리하지 못했어요.\n" + (str(e) or e.__class__.__name__)[:160]))
+        threading.Thread(target=work, daemon=True).start()
+
+    def tidy_done(self, runs):
+        self.busy = None
+        total = sum(r.get("total", 0) for r in runs)
+        rows = [("📁 " + (r.get("folder") or {}).get("name", "폴더"), desk_tidy.summary_line(r)) for r in runs[:4]]
+        first = next((r for r in runs if r.get("total")), None)
+        if not total:
+            self.card("ok", "이미 깔끔해요!", rows, "옮길 파일이 없었어요.", sec=6, expr="ok")
+            return
+        self.b.push({"type": "tidied", "total": total})
+        self.card("ok", "🧹 %d개 정리했어요!" % total, rows, "오른쪽 클릭 → [방금 정리 되돌리기]로 돌릴 수 있어요.",
+                  "📂  폴더 열기", lambda: desk_tidy.open_dir(first["folder"]["path"]), 20, "ok")
+
+    def tidy_undo(self):
+        try:
+            r = desk_tidy.undo()
+            self.card("ok", "원래대로 돌려놨어요", [("📁 " + (r.get("name") or "폴더"), "%d개를 제자리로" % r.get("restored", 0))],
+                      ("찾지 못한 파일 %d개" % r["missing"]) if r.get("missing") else "", sec=8, expr="ok")
+        except Exception as e:
+            self.card("fail", "되돌리지 못했어요", note=str(e)[:160], sec=8, expr="sorry")
 
     def send_to_web(self, paths):
         """AD 화면이 필요한 일(공문 작업실·메모·이름 정리 등)은 AD로 넘깁니다."""

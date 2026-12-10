@@ -8,8 +8,9 @@ AD 도우미 (AD · Admin Desk용)  ·  Windows + pywin32 (+ 한컴오피스 한
   · HWP ↔ HWPX 변환 (HWP 파일 용량 줄이기에 사용)
   · 여러 한글 파일을 한글로 합치기 (쪽 나눔으로 이어 붙임) → HWP / HWPX / PDF
   · 한글 파일의 글 뽑기 (AI 공문 작성 참고 자료용)
+  · 폴더 정리: 다운로드·바탕화면 등에 흩어진 파일을 종류별 폴더로 옮기기 · 되돌리기 (desk_tidy.py)
 
-설치 : python -m pip install pywin32 pillow windnd
+설치 : python -m pip install pywin32 pillow windnd pypdf
 실행 : python hangul_helper.py          (창을 닫으면 꺼집니다)   · 비서 없이: --no-avatar
 주소 : http://127.0.0.1:8765   (내 PC 안에서만 열립니다. 바깥에서는 접속할 수 없습니다)
 
@@ -29,7 +30,7 @@ import urllib.parse
 import uuid
 from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 
-VERSION = "2.7"
+VERSION = "2.8"
 PORT = 8765
 ALLOWED_ORIGINS = [
     "https://heatlove-1.github.io",
@@ -48,6 +49,11 @@ LOG_FILE = os.path.join(tempfile.gettempdir(), "AD_hangul_helper.log")
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUN_NAME = "AD_HangulHelper"
 BRIDGE = None         # 바탕화면 비서와 주고받는 상자(desk_avatar.Bridge)
+
+try:
+    import desk_tidy      # 폴더 정리
+except Exception:
+    desk_tidy = None
 
 
 def log(msg):
@@ -425,7 +431,71 @@ class Handler(BaseHTTPRequestHandler):
             log("거부한 요청: " + origin)
             self._json(403, {"error": "허용하지 않은 웹 주소입니다: " + origin + " (hangul_helper.py 의 ALLOWED_ORIGINS 에 넣으세요)"})
             return False
+        if not origin:
+            # 주소(Origin) 없이 온 요청: 프로그램이 직접 보낸 것(머리글 없음)·주소창에 친 것(none)은 받고,
+            # 다른 사이트 화면 안에서 몰래 보낸 것(그림 주소 등)은 끄기·자동 실행 같은 일을 못 하게 막습니다.
+            site = self.headers.get("Sec-Fetch-Site", "")
+            harmless = any(self.path.startswith(p) for p in ("/ping", "/edufine", "/ext/version"))
+            if site in ("cross-site", "same-site") and not harmless:
+                log("거부한 요청(다른 사이트에서 몰래 보냄): " + self.path[:40])
+                self._json(403, {"error": "허용하지 않은 요청입니다."})
+                return False
         return True
+
+    def _tidy_guard(self):
+        """폴더 정리는 파일을 옮기는 일이라 더 엄격하게: 등록된 AD 주소에서 온 요청만(주소 없음·file:// 불가)."""
+        origin = self.headers.get("Origin", "")
+        if not desk_tidy:
+            self._json(404, {"error": "이 도우미에는 폴더 정리가 없어요. 새 도우미로 바꿔 주세요."})
+            return False
+        if not origin or origin == "null" or not origin_ok(origin):
+            self._json(403, {"error": "폴더 정리는 인터넷 주소로 연 AD 화면에서만 쓸 수 있어요. (바탕화면 비서 메뉴의 [폴더 정리]는 언제든 됩니다)"})
+            return False
+        return True
+
+    def _tidy(self, data):
+        """/tidy/… 요청 처리. 실패해도 한글에는 손대지 않습니다."""
+        try:
+            p = self.path.split("?")[0]
+            if p == "/tidy/add":
+                if data.get("preset"):
+                    f = desk_tidy.add_preset(data["preset"])
+                else:
+                    path = pick_folder()          # 내 PC의 폴더 고르기 창(웹이 경로를 마음대로 넣을 수 없게)
+                    if not path:
+                        self._json(200, {"ok": True, "cancelled": True})
+                        return
+                    f = desk_tidy.add_folder(path)
+                self._json(200, {"ok": True, "folder": f})
+            elif p == "/tidy/remove":
+                desk_tidy.remove_folder(data.get("id"))
+                self._json(200, {"ok": True})
+            elif p == "/tidy/opts":
+                self._json(200, {"ok": True, "opts": desk_tidy.set_opts(data.get("opts") or {})})
+            elif p == "/tidy/preview":
+                self._json(200, dict(desk_tidy.preview(data.get("id")), ok=True))
+            elif p == "/tidy/run":
+                runs = desk_tidy.run_all() if data.get("all") else [desk_tidy.run(data.get("id"))]
+                n = sum(r.get("total", 0) for r in runs)
+                log("폴더 정리: %d곳 · %d개 옮김" % (len(runs), n))
+                if BRIDGE and n:
+                    BRIDGE.say("폴더 정리 끝! %d개를 옮겼어요 🧹" % n, 5, "ok")
+                self._json(200, {"ok": True, "runs": runs})
+            elif p == "/tidy/undo":
+                r = desk_tidy.undo(data.get("run"))
+                log("폴더 정리 되돌림: %d개" % r.get("restored", 0))
+                self._json(200, dict(r, ok=True))
+            elif p == "/tidy/open":
+                f = desk_tidy._find(data.get("id"))
+                desk_tidy.open_dir(f["path"])
+                self._json(200, {"ok": True})
+            else:
+                self._json(404, {"error": "없는 주소"})
+        except desk_tidy.TidyError as e:
+            self._json(400, {"error": str(e)})
+        except Exception as e:
+            log("폴더 정리 오류: %s\n%s" % (e, traceback.format_exc()))
+            self._json(500, {"error": "폴더 정리 중 문제가 생겼어요: %s" % str(e)[:160]})
 
     def _body_json(self):
         n = int(self.headers.get("Content-Length") or 0)
@@ -447,7 +517,13 @@ class Handler(BaseHTTPRequestHandler):
                 ok = False
             self._json(200, {"ok": True, "version": VERSION, "pywin32": ok, "os": os.name,
                              "autostart": autostart_get() if os.name == "nt" else False, "exe": FROZEN,
+                             "tidy": bool(desk_tidy),
                              "avatar": BRIDGE.status() if BRIDGE else None})
+            return
+        if self.path.startswith("/tidy/list"):
+            if not self._tidy_guard():
+                return
+            self._json(200, dict(desk_tidy.listing(), ok=True))
             return
         if self.path.startswith("/avatar/"):
             if not BRIDGE:
@@ -543,6 +619,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, {"id": fid})
                 return
             data = self._body_json()
+            if self.path.startswith("/tidy/"):
+                if self._tidy_guard():
+                    self._tidy(data)
+                return
             if self.path.startswith("/edufine"):
                 if BRIDGE:
                     BRIDGE.set_edufine(data)
@@ -601,6 +681,31 @@ class LocalServer(ThreadingHTTPServer):
         if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         ThreadingHTTPServer.server_bind(self)
+
+
+def pick_folder():
+    """정리할 폴더를 고르는 윈도우 창을 띄웁니다. 취소하면 None.
+    비서가 떠 있으면 비서 쪽(화면 스레드)에서, 없으면 여기서 잠깐 창을 만들어 띄웁니다."""
+    if BRIDGE and getattr(BRIDGE, "running", False):
+        box = {"ev": threading.Event(), "path": None}
+        BRIDGE.ui.put(("tidy_pick", box))
+        box["ev"].wait(300)
+        return box["path"]
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+        root = tk.Tk()
+        root.withdraw()
+        try:
+            root.attributes("-topmost", True)
+        except Exception:
+            pass
+        p = filedialog.askdirectory(parent=root, title="정리할 폴더 고르기", mustexist=True)
+        root.destroy()
+        return p or None
+    except Exception as e:
+        log("폴더 고르기 창을 띄우지 못했습니다: %s" % e)
+        return None
 
 
 # ---------------------------------------------------------------- 스스로 업데이트

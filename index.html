@@ -11,11 +11,11 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="AD">
 <meta name="mobile-web-app-capable" content="yes">
-<link rel="stylesheet" href="app.css?v=1209.1159">
+<link rel="stylesheet" href="app.css?v=1210.1130">
 <script src="vendor/jszip.min.js" defer></script>
 <script src="vendor/pdf-lib.min.js" defer></script>
-<!-- 스크립트는 app.bundle.js?v=1209.1159 하나로 묶었습니다(더블클릭으로 열어도 동작). 소스는 js 폴더, 묶기: build.bat 또는 build.sh -->
-<script src="app.bundle.js?v=1209.1159" defer></script>
+<!-- 앱은 app.bundle.js 하나에 들어 있습니다(더블클릭으로 열어도 동작). 고친 뒤에는 아래 ?v= 숫자를 바꿔 주세요(새 버전이 바로 적용됩니다). -->
+<script src="app.bundle.js?v=1210.1130" defer></script>
 </head>
 <body>
 <header id="top"></header>
@@ -24,7 +24,7 @@
   <main id="main"><p class="muted" style="padding:40px" id="bootMsg">불러오는 중…</p></main>
 </div>
 <div id="navBack" onclick="document.body.classList.remove('nav-open')"></div>
-<script>setTimeout(function(){var m=document.getElementById("bootMsg");if(m)m.innerHTML="화면을 불러오지 못했습니다. 크롬·엣지 최신 버전에서 열어 주세요. (js 폴더와 vendor 폴더가 index.html 옆에 있어야 합니다)"},8000)</script>
+<script>setTimeout(function(){var m=document.getElementById("bootMsg");if(m)m.innerHTML="화면을 불러오지 못했습니다. 크롬·엣지 최신 버전에서 열어 주세요. (app.bundle.js · app.css 파일과 vendor · assets 폴더가 index.html 옆에 있어야 합니다)"},8000)</script>
 <noscript>이 앱은 자바스크립트가 필요합니다.</noscript>
 </body>
 </html>

@@ -346,8 +346,8 @@
         name: "AD",
         sub: "Admin Desk",
         tagline: "교육행정 업무 데스크 · 행정직·관리직용",
-        version: "1.0",
-        build: "1209.1159",
+        version: "1.1",
+        build: "1210.1130",
         // 묶을 때 날짜·시각이 들어갑니다(새 버전이 적용됐는지 확인용)
         credit: "Made by SmartVibe",
         maker: "SmartVibe",
@@ -417,7 +417,8 @@
       const t2 = d.transaction(store, mode);
       const s = t2.objectStore(store);
       const out = fn(s);
-      t2.oncomplete = () => res(out && out.result !== void 0 ? out.result : out);
+      // 요청(IDBRequest)이면 그 결과를 돌려줍니다. 없는 값은 undefined (예전에는 요청 객체가 그대로 나가 자동 백업이 만들어지지 않았습니다)
+      t2.oncomplete = () => res(typeof IDBRequest !== "undefined" && out instanceof IDBRequest ? out.result : out);
       t2.onerror = () => rej(t2.error);
     });
   }
@@ -448,6 +449,7 @@
   async function resetAll() {
     for (const k of DATA_KEYS) state[k] = [];
     state.gmHistory = [];
+    state.trash = [];
     state.gmDraft = null;
     state.settings = { ...DEFAULT_SETTINGS };
     await flush();
@@ -474,9 +476,43 @@
       if (d.gmDraft) state.gmDraft = d.gmDraft;
     }
     state.settings = { ...DEFAULT_SETTINGS, ...state.settings || {}, ...d.settings || {} };
+    if (full) state.trash = Array.isArray(d.trash) ? d.trash : [];
+    repairIds();
+  }
+  // id가 빠진 항목(예전에 반복 일정의 '다음 회차'로 만들어진 것)에 id를 붙입니다.
+  // 내용으로 만든 id라서 PC와 폰이 같은 항목에 같은 id를 붙이고, 동기화해도 겹치거나 사라지지 않습니다.
+  function repairIds() {
+    let fixed = 0;
+    const hash = (t2) => {
+      let h2 = 2166136261;
+      for (let i = 0; i < t2.length; i++) {
+        h2 ^= t2.charCodeAt(i);
+        h2 = Math.imul(h2, 16777619);
+      }
+      return (h2 >>> 0).toString(36);
+    };
+    for (const k of DATA_KEYS) {
+      const seen = /* @__PURE__ */ new Set();
+      for (const it of state[k] || []) if (it && typeof it === "object" && it.id) seen.add(it.id);
+      const used = /* @__PURE__ */ new Set();
+      for (const it of state[k] || []) {
+        if (!it || typeof it !== "object") continue;
+        if (it.id && !used.has(it.id)) {
+          used.add(it.id);
+          continue;
+        }
+        const baseId = k.slice(0, 2) + "_fx" + hash([it.title || it.name || "", it.date || "", it.time || "", it.ts || "", String(it.body || "").length].join("|"));
+        let id = baseId, n = 2;
+        while (seen.has(id) || used.has(id)) id = baseId + "_" + n++;
+        it.id = id;
+        used.add(id);
+        fixed++;
+      }
+    }
+    return fixed;
   }
   async function dailyBackup() {
-    const today = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+    const today = todayStr();
     const list2 = await kvGet("backups") || [];
     if (list2.length && list2[0].day === today) return;
     const has = DATA_KEYS.some((k) => state[k].length);
@@ -561,6 +597,7 @@
       ts: nowStamp(),
       ...data
     };
+    if (!it.id) it.id = newId(KIND_PREFIX[kind]);
     state[KIND_KEY[kind]].push(it);
     save("add");
     return it;
@@ -627,6 +664,7 @@
         alarms: [],
         collects: [],
         gmHistory: [],
+        trash: [],
         settings: { ...DEFAULT_SETTINGS },
         gcal: {}
       };
@@ -2146,8 +2184,11 @@
   function renderFileTools(root3) {
     root3.innerHTML = "";
     const el = h(`<div class="page">
-    <div class="page-head"><h2>🧰 파일 도구</h2><p class="muted">한글 용량 줄이기 · PDF 변환 · 파일 합치기. 화면 오른쪽 아래 아바타에 파일을 끌어 놓아도 됩니다.</p></div>
+    <div class="page-head"><h2>🧰 파일 도구</h2><p class="muted">한글 용량 줄이기 · PDF 변환 · 파일 합치기 · 폴더 정리. 화면 오른쪽 아래 비서에 파일을 끌어 놓아도 됩니다.</p></div>
     <div class="drop big" tabindex="0"><div class="drop-icon">📂</div><b>여기에 파일을 끌어 놓거나 눌러서 고르세요</b><span class="muted small">HWP · HWPX · PDF · 이미지 (여러 개 가능)</span></div>
+    <div class="card tidy-card" data-tidycard><h3>🧹 폴더 정리 <small class="muted">다운로드·바탕화면·D드라이브에 흩어진 파일을 종류별 폴더로</small></h3>
+      <p class="muted small">버튼 하나로 한글 문서·PDF·엑셀·사진… 폴더에 나눠 담습니다. 지우지 않고, 하위 폴더 속은 건드리지 않으며, [되돌리기]로 원래 자리에 돌려놓을 수 있어요. 옮기는 일은 내 PC의 AD 도우미가 합니다(파일이 인터넷으로 나가지 않아요).</p>
+      <div data-tidy></div></div>
     <div class="grid3">
       <div class="card"><h3>🗜 한글 용량 줄이기</h3><p class="muted small">문서 속 사진만 줄이고 글·표·서식은 그대로 둡니다. <b>목표 용량</b>을 정하면 그 안에 들어올 때까지 단계적으로 더 줄입니다. HWPX는 브라우저에서 바로, HWP는 한글 도우미를 거칩니다.</p>
         <label class="lbl">목표 용량</label><select class="inp" data-target><option value="10">10MB 이하 (공문 붙임)</option><option value="5">5MB 이하</option><option value="3">3MB 이하</option><option value="0">목표 없음 — 아래 설정대로 한 번</option></select>
@@ -2166,6 +2207,7 @@
     </div>
   </div>`);
     root3.appendChild(el);
+    drawTidy($("[data-tidy]", el));
     $("[data-ms]", el).textContent = state.settings.compressMaxSide;
     const ms = $("[data-maxside]", el);
     ms.value = String(state.settings.compressMaxSide);
@@ -2630,6 +2672,8 @@
       } else if (c.type === "avatarOff") {
         h2.setAvatarOn && h2.setAvatarOn(false);
         toast("비서를 숨겼어요. 위쪽 [🙋 비서 켜기]로 다시 부를 수 있어요.", 5e3);
+      } else if (c.type === "tidied") {
+        window.dispatchEvent(new CustomEvent("desk:tidied"));
       } else if (c.type === "files") {
         const files2 = [];
         for (const f of c.files || []) files2.push(await avatarFile(f.id, f.name));
@@ -2949,14 +2993,8 @@
     };
     panel.querySelectorAll("[data-done]").forEach((b) => b.onclick = () => {
       const id = b.closest("[data-id]").dataset.id;
-      for (const k of ["deadlines", "schedules", "tasks"]) {
-        const it = state[k].find((x) => x.id === id);
-        if (it) {
-          it.done = true;
-          it.doneAt = (/* @__PURE__ */ new Date()).toISOString();
-          save("done");
-        }
-      }
+      const f = findIt(id);
+      if (f && !f.item.done) toggleDone(f.item, f.kind);
       setExpr("ok", 2e3);
       say("완료 처리했어요. 수고하셨어요!", 3);
       openPanel();
@@ -3482,11 +3520,13 @@
     "2026-02-18": "설날 연휴",
     "2026-03-01": "삼일절",
     "2026-03-02": "대체공휴일",
+    "2026-05-01": "노동절",
     "2026-05-05": "어린이날",
     "2026-05-24": "부처님오신날",
     "2026-05-25": "대체공휴일",
     "2026-06-03": "전국동시지방선거",
     "2026-06-06": "현충일",
+    "2026-07-17": "제헌절",
     "2026-08-15": "광복절",
     "2026-08-17": "대체공휴일",
     "2026-09-24": "추석 연휴",
@@ -3498,14 +3538,18 @@
     "2026-12-25": "성탄절",
     // 2027
     "2027-01-01": "신정",
-    "2027-02-05": "설날 연휴",
-    "2027-02-06": "설날",
-    "2027-02-07": "설날 연휴",
-    "2027-02-08": "대체공휴일",
+    "2027-02-06": "설날 연휴",
+    "2027-02-07": "설날",
+    "2027-02-08": "설날 연휴",
+    "2027-02-09": "대체공휴일",
     "2027-03-01": "삼일절",
+    "2027-05-01": "노동절",
+    "2027-05-03": "대체공휴일",
     "2027-05-05": "어린이날",
     "2027-05-13": "부처님오신날",
     "2027-06-06": "현충일",
+    "2027-07-17": "제헌절",
+    "2027-07-19": "대체공휴일",
     "2027-08-15": "광복절",
     "2027-08-16": "대체공휴일",
     "2027-09-14": "추석 연휴",
@@ -3519,14 +3563,16 @@
     "2027-12-27": "대체공휴일",
     // 2028
     "2028-01-01": "신정",
-    "2028-01-25": "설날 연휴",
-    "2028-01-26": "설날",
-    "2028-01-27": "설날 연휴",
+    "2028-01-26": "설날 연휴",
+    "2028-01-27": "설날",
+    "2028-01-28": "설날 연휴",
     "2028-03-01": "삼일절",
     "2028-04-12": "국회의원선거",
+    "2028-05-01": "노동절",
     "2028-05-02": "부처님오신날",
     "2028-05-05": "어린이날",
     "2028-06-06": "현충일",
+    "2028-07-17": "제헌절",
     "2028-08-15": "광복절",
     "2028-10-02": "추석 연휴",
     "2028-10-03": "추석·개천절",
@@ -3710,21 +3756,25 @@
       $("[data-sx]", el).onclick = () => pickSnoozeDate(it);
     }
     $("[data-d]", el).onclick = async () => {
-      if (await confirmBox("“" + clip(it.title, 30) + "”을(를) 지울까요?", "지우기", true)) {
-        (it.images || []).forEach((n) => imgDel(n));
-        removeItem(it);
-        toast("지웠습니다.");
+      if (await confirmBox("“" + clip(it.title, 30) + "”을(를) 지울까요? (휴지통에 " + TRASH_DAYS + "일 보관)", "지우기", true)) {
+        trashItem(it);
+        toast("휴지통으로 옮겼습니다. " + TRASH_DAYS + "일 안에 되살릴 수 있어요.", 3500);
       }
     };
     if ((it.images || []).length) loadThumbs($(".thumbs", el), it.images);
     return el;
   }
+  var thumbUrls = /* @__PURE__ */ new Map();
+  function thumbUrl(n) {
+    if (!thumbUrls.has(n)) thumbUrls.set(n, imgGet(n).then((b) => b ? URL.createObjectURL(b) : "").catch(() => ""));
+    return thumbUrls.get(n);
+  }
   async function loadThumbs(box, names) {
     for (const n of names.slice(0, 6)) {
-      const b = await imgGet(n);
-      if (!b) continue;
+      const u = await thumbUrl(n);
+      if (!u) continue;
       const im = document.createElement("img");
-      im.src = URL.createObjectURL(b);
+      im.src = u;
       im.onclick = () => openModal({ title: "이미지", wide: true, body: '<img style="max-width:100%" src="' + im.src + '">' });
       box.appendChild(im);
     }
@@ -3746,13 +3796,13 @@
   function toggleDone(it, kind) {
     it.done = !it.done;
     if (it.done) it.doneAt = (/* @__PURE__ */ new Date()).toISOString();
-    else delete it.doneAt;
+    else {
+      delete it.doneAt;
+      delete it.autoDone;
+    }
     if (it.done && it.repeat && it.date) {
       const nd = nextDate(it.date, it.repeat);
-      if (nd) {
-        addItem(kind, { ...it, id: void 0, done: false, date: nd, end_date: "", images: [], ts: nowStamp() });
-        toast("다음 회차(" + dateLabel(nd) + ")를 만들었습니다.");
-      }
+      if (nd && makeNext(it, kind, nd)) toast("다음 회차(" + dateLabel(nd) + ")를 만들었습니다.");
     }
     save("done");
   }
@@ -3970,6 +4020,10 @@
     for (const r of rows) addItem(r.kind, { ...r, time: r.time || (r.kind === "마감" && r.date ? "18:00" : ""), body: text2 });
     toast(rows.length + "건 등록했습니다: " + rows.map((r) => r.kind).join("·"));
   }
+  var eduDraw = null;
+  window.addEventListener("desk:edufine", () => {
+    if (eduDraw) eduDraw();
+  });
   function renderHome(el) {
     const t2 = todayStr(), now = /* @__PURE__ */ new Date();
     const overdue = live(state.deadlines.concat(state.tasks)).filter((x) => x.date && x.date < t2);
@@ -3998,14 +4052,18 @@
     const tmrN = [...state.schedules, ...state.deadlines, ...state.tasks].filter((x) => !x.done && !x.hidden && x.date === tmr).length;
     const doneN = todayList.filter((e) => e[1].done).length;
     const nm = (state.settings.userName || "").trim();
+    const hol = holidayName(t2);
+    const hi = now.getHours() < 11 ? "좋은 아침이에요" : now.getHours() < 17 ? "좋은 오후예요" : "오늘도 수고 많으셨어요";
     el.innerHTML = "";
     const page = h(`<div class="page home">
-    <div class="hero"><div><div class="hero-date">${now.getFullYear()}. ${now.getMonth() + 1}. ${now.getDate()}.(${weekdayKo(now)})</div>
+    <div class="hero"><button class="daypage${hol || now.getDay() === 0 ? " sun" : now.getDay() === 6 ? " sat" : ""}" data-daypage title="일정(달력) 열기"><span class="dp-top">${now.getFullYear()}년 ${now.getMonth() + 1}월</span><span class="dp-day">${now.getDate()}</span><span class="dp-wd">${weekdayKo(now)}요일${hol ? " · " + esc(hol) : ""}</span></button>
+      <div class="hero-main"><div class="hero-date">${hi}</div>
       <h2>${esc(nm ? nm + " " + (state.settings.userCall || "선생님") : "오늘")}, 무엇부터 할까요?</h2>
       <div class="stats"><button data-stat="schedule" title="일정(달력)으로 가기"><b>${todaySc.length}</b>오늘 일정</button><button data-stat="deadline" title="마감 목록으로 가기"><b>${week.length}</b>7일 안 마감</button><button data-stat="task" title="업무 목록으로 가기"><b>${tasks.length}</b>할 일</button><button data-stat="over" class="${overdue.length ? "red" : ""}" title="기한 지난 일 보기"><b>${overdue.length}</b>기한 지남</button><button data-stat="edu" class="edu" hidden title="에듀파인 열기"><b>0</b>에듀파인 결재</button></div></div>
       <div class="hero-links pc-only">
         <button class="tile" data-go="gongmun"><span>📄</span><b>공문 작업실</b><small>AI 작성·수정·점검</small></button>
         <button class="tile" data-go="files"><span>🧰</span><b>파일 도구</b><small>용량 줄이기·PDF·합치기</small></button>
+        <button class="tile" data-tidy title="등록한 폴더에 흩어진 파일을 종류별 폴더로 한 번에 정리"><span>🧹</span><b>폴더 정리</b><small>흩어진 파일 한 번에</small></button>
         <button class="tile" data-go="yeobi"><span>🚗</span><b>여비정산</b><small>출장문서 생성기</small></button>
         <button class="tile" data-go="qr"><span>🔳</span><b>QR 만들기</b><small>설문·안내 링크</small></button>
       </div></div>
@@ -4033,13 +4091,16 @@
       if (arr.length > 8) box.appendChild(h('<p class="muted small">외 ' + (arr.length - 8) + "건</p>"));
     };
     const tbox = $("[data-l=today]", page);
-    if (!todayList.length) tbox.innerHTML = '<p class="muted small">오늘 할 일이 없습니다. 붙여넣어 등록하거나 [＋ 빠른 등록]을 눌러 보세요.</p>';
+    if (!todayList.length) tbox.appendChild(emptyState("coffee", "오늘 챙길 일이 없어요", "아래에 공문·메신저 글을 붙여 넣거나 [＋ 빠른 등록]으로 할 일을 더하세요."));
     todayList.forEach(([k, x]) => tbox.appendChild(itemCard(x, k, { body: false, showKind: true })));
     fill("sc", upSc, "일정", "다가오는 일정이 없습니다.");
     fill("dl", week, "마감", "7일 안 마감이 없습니다.");
     fill("tk", tasks.filter((x) => !todayList.some((e) => e[1] === x)), "업무", "할 일이 없습니다.");
     fill("ov", live(state.memos).sort((a, b) => b.pinned - a.pinned || String(b.ts).localeCompare(String(a.ts))).slice(0, 4), "메모", "메모가 없습니다.");
     $$("[data-go]", page).forEach((b) => b.onclick = () => nav2(b.dataset.go));
+    $("[data-daypage]", page).onclick = () => nav2("schedule");
+    $("[data-tidy]", page).onclick = () => quickTidy();
+    notifyBar(page);
     const eduBtn = $("[data-stat=edu]", page);
     const drawEdu = () => {
       const e = eduState(), c = e && !e.stale && e.counts;
@@ -4050,9 +4111,9 @@
       eduBtn.title = "에듀파인 열기 · 문서진행 " + (c.progress || 0) + " · 발송대기 " + (c.outbox || 0) + " · 메일 " + (c.mail || 0);
     };
     drawEdu();
-    window.addEventListener("desk:edufine", () => {
+    eduDraw = () => {
       if (page.isConnected) drawEdu();
-    });
+    };
     $$("[data-stat]", page).forEach((b) => b.onclick = () => {
       const k = b.dataset.stat;
       if (k === "edu") return window.open("https://klef.pen.go.kr/", "_blank", "noopener");
@@ -4122,9 +4183,11 @@
     $("[data-clean]", page).onclick = async () => {
       const n = arr.filter((x) => x.done).length;
       if (!n) return toast("완료 항목이 없습니다.");
-      if (await confirmBox("완료된 " + kind + " " + n + "건을 지울까요? (백업에는 남아 있습니다)", "지우기", true)) {
+      if (await confirmBox("완료된 " + kind + " " + n + "건을 지울까요? (휴지통에 " + TRASH_DAYS + "일 보관)", "지우기", true)) {
+        arr.filter((x) => x.done).forEach((x) => trashPut(KIND_KEY[kind], x));
         state[KIND_KEY[kind]] = arr.filter((x) => !x.done);
         save("clean");
+        toast(n + "건을 휴지통으로 옮겼습니다.");
       }
     };
     const draw = () => {
@@ -4133,7 +4196,7 @@
       let list2 = arr.filter((x) => !x.hidden && (f.show === "all" || (f.show === "done" ? x.done : !x.done)));
       if (f.q.trim()) list2 = list2.filter((x) => (x.title + " " + x.body + " " + x.place).includes(f.q.trim()));
       list2.sort((a, b) => a.done - b.done || ((a.date || "9999") + (a.time || "99")).localeCompare((b.date || "9999") + (b.time || "99")) || (PR[a.prio] ?? 2) - (PR[b.prio] ?? 2));
-      if (!list2.length) box.innerHTML = '<p class="muted empty">항목이 없습니다.</p>';
+      if (!list2.length) box.appendChild(f.q.trim() ? emptyState("search", "찾은 것이 없어요", "다른 낱말로 찾아보세요.") : f.show === "done" ? emptyState("note", "완료한 " + kind + "이(가) 아직 없어요", "끝낸 일에 ✓를 누르면 여기에 모입니다.") : emptyState("ok", kind === "마감" ? "진행 중인 마감이 없어요" : "남은 할 일이 없어요", "위 칸에 적고 [추가]를 누르거나, 홈에서 공문을 붙여 넣으면 저절로 등록됩니다."));
       list2.forEach((x) => box.appendChild(itemCard(x, kind)));
     };
     draw();
@@ -4154,7 +4217,7 @@
       body.innerHTML = "";
       const its = dayItems(ds);
       if (!its.length) body.innerHTML = '<p class="muted">이 날은 항목이 없어요.</p>';
-      its.forEach(([k, x]) => body.appendChild(itemCard(x, k, { showKind: true, body: false })));
+      its.forEach(([k, x, g]) => body.appendChild(g ? ghostRow(x, k) : itemCard(x, k, { showKind: true, body: false })));
     };
     draw();
     const off = onChange(() => setTimeout(draw, 0));
@@ -4168,10 +4231,10 @@
       } }, { label: "닫기", value: null }]
     }).then(off);
   }
-  function dayMap() {
+  function dayMap(from, to) {
     const byDay = {};
-    const put = (ds, x, k) => {
-      (byDay[ds] = byDay[ds] || []).push([k, x]);
+    const put = (ds, x, k, ghost) => {
+      (byDay[ds] = byDay[ds] || []).push(ghost ? [k, x, true] : [k, x]);
     };
     for (const x of state.schedules) {
       if (x.hidden) continue;
@@ -4187,15 +4250,29 @@
     }
     for (const x of state.deadlines) if (x.date && !x.hidden) put(x.date, x, "마감");
     for (const x of state.tasks) if (x.date && !x.hidden) put(x.date, x, "업무");
+    if (from && to) {
+      for (const [k, arr] of [["일정", state.schedules], ["마감", state.deadlines], ["업무", state.tasks]]) {
+        for (const x of arr) {
+          if (x.hidden || x.done || !x.repeat || !x.date) continue;
+          let d = x.date, n = 0;
+          while (n++ < 400) {
+            d = nextDate(d, x.repeat);
+            if (!d || d > to) break;
+            if (d >= from && !arr.some((y) => y !== x && y.date === d && y.title === x.title)) put(d, x, k, true);
+          }
+        }
+      }
+    }
     for (const k in byDay) byDay[k].sort((a, b) => (a[1].done ? 1 : 0) - (b[1].done ? 1 : 0) || (a[1].time || "99").localeCompare(b[1].time || "99"));
     return byDay;
   }
   function dayItems(ds) {
-    return dayMap()[ds] || [];
+    return dayMap(ds, ds)[ds] || [];
   }
   function renderAgenda(box, y, m) {
-    const byDay = dayMap(), t2 = todayStr();
-    const days = Object.keys(byDay).filter((d) => d.startsWith(y + "-" + String(m + 1).padStart(2, "0"))).sort();
+    const mo = y + "-" + String(m + 1).padStart(2, "0");
+    const byDay = dayMap(mo + "-01", mo + "-31"), t2 = todayStr();
+    const days = Object.keys(byDay).filter((d) => d.startsWith(mo)).sort();
     box.innerHTML = "";
     if (!days.length) {
       box.innerHTML = '<p class="muted card">이 달에는 등록된 항목이 없어요.</p>';
@@ -4207,7 +4284,7 @@
       const allDone = its.every(([, x]) => x.done);
       const hn = holidayName(ds);
       const g = h('<div class="ag-day' + (ds === t2 ? " today" : "") + (ds < t2 ? " past" : "") + '"><div class="ag-h"><b>' + esc(dateLabel(ds)) + "</b>" + (ds === t2 ? ' <span class="pill">오늘</span>' : "") + (hn ? ' <span class="hol-n">' + esc(hn) + "</span>" : "") + ' <span class="muted small">' + its.length + "건" + (allDone ? " · 모두 완료" : "") + "</span></div></div>");
-      its.forEach(([k, x]) => g.appendChild(itemCard(x, k, { showKind: true, body: false })));
+      its.forEach(([k, x, gh]) => g.appendChild(gh ? ghostRow(x, k) : itemCard(x, k, { showKind: true, body: false })));
       if (ds < t2 && allDone) g.classList.add("fold");
       g.querySelector(".ag-h").onclick = () => g.classList.toggle("fold");
       box.appendChild(g);
@@ -4222,7 +4299,7 @@
     el.innerHTML = "";
     const y = calMonth.getFullYear(), m = calMonth.getMonth();
     const page = h(`<div class="page"><div class="page-head row between"><h2>📅 일정</h2>
-    <div class="row gap"><button class="btn sm" data-prev>◀</button><b class="cal-title">${y}년 ${m + 1}월</b><button class="btn sm" data-next>▶</button><button class="btn sm" data-today>오늘</button><button class="btn sm" data-view>${calView() === "list" ? "🗓 달력" : "☰ 목록"}</button><button class="btn sm" data-print>인쇄</button></div></div>
+    <div class="row gap"><button class="btn sm" data-prev>◀</button><b class="cal-title">${y}년 ${m + 1}월</b><button class="btn sm" data-next>▶</button><button class="btn sm" data-today>오늘</button><button class="btn sm" data-view>${calView() === "list" ? "🗓 달력" : "☰ 목록"}</button><button class="btn sm" data-ics title="구글·네이버 캘린더로 가져갈 파일(.ics)">⬇ 캘린더 파일</button><button class="btn sm" data-print>인쇄</button></div></div>
     <div class="cal-wrap"><div class="cal">${"일월화수목금토".split("").map((d, i) => '<div class="cal-h' + (i === 0 ? " sun" : i === 6 ? " sat" : "") + '">' + d + "</div>").join("")}</div>
     <div class="cal-side card"><h3 data-seltitle></h3>
       <div class="addbar col"><input class="inp" data-t placeholder="일정 제목 (예: 학교체육 협의회)"><div class="row gap"><select class="inp" data-tm>${timeOpts("")}</select><input class="inp grow" data-pl placeholder="장소"></div>
@@ -4246,7 +4323,7 @@
     const first = new Date(y, m, 1);
     const start2 = addDays(first, -first.getDay());
     const t2 = todayStr();
-    const byDay = dayMap();
+    const byDay = dayMap(ymd(start2), ymd(addDays(start2, 41)));
     for (let i = 0; i < (listMode ? 0 : 42); i++) {
       const d = addDays(start2, i), ds = ymd(d);
       if (i >= 35 && d.getMonth() !== m) break;
@@ -4254,8 +4331,8 @@
       const hn = holidayName(ds);
       const cell2 = h('<div class="cal-d' + (d.getMonth() !== m ? " out" : "") + (ds === t2 ? " today" : "") + (ds === calSel ? " sel" : "") + (d.getDay() === 0 || hn ? " sun" : d.getDay() === 6 ? " sat" : "") + '"><span class="n">' + d.getDate() + "</span>" + (hn ? '<span class="hol-n">' + esc(hn) + "</span>" : "") + "</div>");
       const phone = isPhone();
-      items.slice(0, 4).forEach(([k, x]) => {
-        const ev = h('<div class="ev k-' + k + (x.done ? " done" : "") + '" title="' + esc((x.time ? x.time + " " : "") + x.title) + '">' + (x.time ? '<span class="ev-t">' + esc(x.time) + "</span> " : "") + '<span class="ev-n">' + esc(x.title) + "</span></div>");
+      items.slice(0, 4).forEach(([k, x, gh]) => {
+        const ev = h('<div class="ev k-' + k + (x.done ? " done" : "") + (gh ? " ghost" : "") + '" title="' + esc((gh ? "🔁 " + x.repeat + " 예정 · " : "") + (x.time ? x.time + " " : "") + x.title) + '">' + (x.time ? '<span class="ev-t">' + esc(x.time) + "</span> " : "") + '<span class="ev-n">' + esc(x.title) + "</span></div>");
         ev.onclick = (e) => {
           e.stopPropagation();
           calSel = ds;
@@ -4278,9 +4355,9 @@
     }
     $("[data-seltitle]", page).textContent = dateLabel(calSel) + " " + (calSel === t2 ? "(오늘)" : "");
     const day = $("[data-day]", page);
-    const its = byDay[calSel] || [];
+    const its = dayItems(calSel);
     if (!its.length) day.innerHTML = '<p class="muted small">이 날 항목이 없습니다. 위에서 추가하거나 달력 날짜를 두 번 누르세요.</p>';
-    its.forEach(([k, x]) => day.appendChild(itemCard(x, k, { showKind: true, body: false })));
+    its.forEach(([k, x, gh]) => day.appendChild(gh ? ghostRow(x, k) : itemCard(x, k, { showKind: true, body: false })));
     $("[data-prev]", page).onclick = () => {
       calMonth = new Date(y, m - 1, 1);
       renderSchedule(el);
@@ -4295,6 +4372,7 @@
       renderSchedule(el);
     };
     $("[data-print]", page).onclick = () => window.print();
+    $("[data-ics]", page).onclick = () => exportIcs(y, m);
     const add = () => {
       const ti = $("[data-t]", page).value.trim();
       if (!ti) return;
@@ -4337,10 +4415,10 @@
     const drawTh = async () => {
       th.innerHTML = "";
       for (const n of memoImgs) {
-        const b2 = await imgGet(n);
-        if (!b2) continue;
+        const u = await thumbUrl(n);
+        if (!u) continue;
         const w = h('<span class="th"><img><button class="icon-btn">✕</button></span>');
-        $("img", w).src = URL.createObjectURL(b2);
+        $("img", w).src = u;
         $("button", w).onclick = () => {
           memoImgs = memoImgs.filter((x) => x !== n);
           imgDel(n);
@@ -4384,7 +4462,7 @@
       box.innerHTML = "";
       const q2 = $("[data-q]", page).value.trim();
       const list2 = state.memos.filter((x) => !q2 || (x.title + x.body).includes(q2)).sort((a, b2) => b2.pinned - a.pinned || String(b2.ts).localeCompare(String(a.ts)));
-      if (!list2.length) box.innerHTML = '<p class="muted empty">메모가 없습니다.</p>';
+      if (!list2.length) box.appendChild(q2 ? emptyState("search", "찾은 메모가 없어요", "다른 낱말로 찾아보세요.") : emptyState("note", "메모가 없어요", "위 칸에 적어 두세요. 캡처한 그림은 Ctrl+V로 바로 붙습니다."));
       for (const x of list2) {
         const c = itemCard(x, "메모");
         const pin = h('<button class="icon-btn" title="고정">' + (x.pinned ? "📌" : "📍") + "</button>");
@@ -4435,7 +4513,7 @@
       box.innerHTML = "";
       const q2 = $("[data-q]", page).value.trim();
       const list2 = state.snippets.filter((x) => !q2 || (x.title + x.body).includes(q2)).sort((a, b) => b.pinned - a.pinned || (b.used || 0) - (a.used || 0));
-      if (!list2.length) box.innerHTML = '<p class="muted empty">문구가 없습니다.</p>';
+      if (!list2.length) box.appendChild(q2 ? emptyState("search", "찾은 문구가 없어요", "다른 낱말로 찾아보세요.") : emptyState("point", "자주 쓰는 문구가 없어요", "공문 끝맺음·붙임 표기처럼 자주 쓰는 글을 저장해 두면 누를 때마다 복사됩니다."));
       for (const x of list2) {
         const c = h('<div class="snip"><div class="snip-t"></div><div class="snip-b"></div><div class="row gap"><small class="muted">' + (x.used || 0) + '회</small><span class="grow"></span><button class="icon-btn" data-p>' + (x.pinned ? "📌" : "📍") + '</button><button class="icon-btn" data-e>✎</button><button class="icon-btn" data-d>🗑</button></div></div>');
         $(".snip-t", c).textContent = x.title;
@@ -4452,10 +4530,7 @@
           save("snip");
         };
         $("[data-d]", c).onclick = async () => {
-          if (await confirmBox("이 문구를 지울까요?", "지우기", true)) {
-            state.snippets.splice(state.snippets.indexOf(x), 1);
-            save("snip");
-          }
+          if (await confirmBox("이 문구를 지울까요? (휴지통에 " + TRASH_DAYS + "일 보관)", "지우기", true)) trashFrom("snippets", x);
         };
         $("[data-e]", c).onclick = async () => {
           const bd = h('<div class="form"><label class="lbl">이름</label><input class="inp" data-t><label class="lbl">문구</label><textarea class="inp" rows="6" data-b></textarea></div>');
@@ -4545,10 +4620,7 @@
         });
         $("[data-e]", tr).onclick = () => editContact(c);
         $("[data-d]", tr).onclick = async () => {
-          if (await confirmBox(c.name + " 연락처를 지울까요?", "지우기", true)) {
-            state.contacts.splice(state.contacts.indexOf(c), 1);
-            save("ct");
-          }
+          if (await confirmBox(c.name + " 연락처를 지울까요? (휴지통에 " + TRASH_DAYS + "일 보관)", "지우기", true)) trashFrom("contacts", c);
         };
         tb.appendChild(tr);
       }
@@ -6726,15 +6798,15 @@ function out(o) {
      <div class="row gap"><input class="inp grow" type="password" data-s="geminiKey" autocomplete="off" placeholder="AIza…"><button class="btn sm" data-show>보기</button><button class="btn sm" data-test>연결 확인</button></div>
      <div class="two"><div><label class="lbl">기본 모델</label><input class="inp" list="models" data-s="model"></div><div><label class="lbl">대체 모델</label><input class="inp" list="models" data-s="fallbackModel"></div></div>
      <datalist id="models">${(s.modelList && s.modelList.length ? s.modelList.map((m) => [m, "내 키로 사용 가능"]) : MODEL_CATALOG).map(([m, n]) => '<option value="' + m + '">' + n + "</option>").join("")}</datalist>
-     <div class="row gap wrap"><button class="btn sm" data-models>🔎 내 키로 쓸 수 있는 모델 불러오기(자동 선택)</button><span class="small muted" data-aistat>${s.aiOkAt ? "마지막 성공: " + esc(s.aiOkModel || "") + " · " + esc(String(s.aiOkAt).slice(0, 16).replace("T", " ")) : "아직 성공 기록 없음"}</span></div>
+     <div class="row gap wrap"><button class="btn sm" data-models>🔎 내 키로 쓸 수 있는 모델 불러오기(자동 선택)</button><span class="small muted" data-aistat>${s.aiOkAt ? "마지막 성공: " + esc(s.aiOkModel || "") + " · " + esc(isNaN(new Date(s.aiOkAt)) ? String(s.aiOkAt).slice(0, 16) : ymd(new Date(s.aiOkAt)) + " " + pad(new Date(s.aiOkAt).getHours()) + ":" + pad(new Date(s.aiOkAt).getMinutes())) : "아직 성공 기록 없음"}</span></div>
      <label class="row gap"><input type="checkbox" data-c="maskPersonal"> 휴대전화·이메일·주민번호는 가려서 보내고 결과에서 되살리기</label>
      <label class="lbl">발송 범위 문구 발신 약칭</label><input class="inp" data-s="gmSender" placeholder="시교육청"></div>
    <div class="card sync-card" data-synccard><h3>📱 폰·PC 동기화 <small class="muted">내 구글 드라이브에 보관</small></h3><div data-syncbody></div></div>
    <div class="card"><h3>💾 백업 · 옮기기</h3>
      <p class="muted small">모든 자료는 <b>이 PC의 이 브라우저</b>에만 저장됩니다. 다른 PC·브라우저로 옮기거나 지우기 전에는 백업 파일을 받아 두세요. 하루 한 번 자동 백업(7일치)도 브라우저 안에 남깁니다.</p>
-     <div class="row gap wrap"><button class="btn primary" data-exp>백업 파일 받기</button><button class="btn" data-imp>백업 불러오기</button><button class="btn" data-auto>자동 백업에서 되살리기</button></div>
+     <div class="row gap wrap"><button class="btn primary" data-exp>백업 파일 받기</button><button class="btn" data-imp>백업 불러오기</button><button class="btn" data-auto>자동 백업에서 되살리기</button><a class="btn ghost" href="#trash">🗑 휴지통</a></div>
      <h4>데스크앱(Compact Desk)에서 옮겨 오기</h4>
-     <p class="muted small">데스크앱 폴더의 <code>compact_desk_data.json</code>을 고르면 마감·일정·업무·메모·문구·연락처를 가져옵니다. (메모 사진 파일은 옮겨지지 않습니다)</p>
+     <p class="muted small">데스크앱 폴더의 <code>compact_desk_data.json</code>을 고르면 마감·일정·업무·메모·문구·연락처를 가져옵니다. (메모 사진은 아래 [데스크앱 메모 사진 가져오기]로 따로 옮깁니다)</p>
      <div class="row gap"><button class="btn" data-desk="merge">합쳐서 가져오기</button><button class="btn" data-desk="replace">바꿔서 가져오기</button></div>
      <p class="muted small" data-photonote></p><button class="btn" data-photos>🖼 데스크앱 메모 사진 가져오기</button>
      <p class="muted small" data-cnt></p></div>
@@ -6745,7 +6817,7 @@ function out(o) {
        <li><b>Win + R</b> → <code>shell:startup</code> 입력 → 열린 폴더에 받은 파일을 옮겨 넣기</li>
        <li>다음부터 컴퓨터를 켜면 기본 브라우저로 자동으로 열립니다.</li></ol>
      <p class="small"><button class="btn sm" data-install>앱으로 설치(별도 창)</button> <span class="muted">크롬·엣지에서 설치하면 작업표시줄에 고정하고 따로 창으로 쓸 수 있습니다. 설치 후에는 시작프로그램 폴더에 설치된 앱 바로가기를 넣으면 됩니다.</span></p>
-     <p class="small muted">한글 도우미도 켤 때 같이 실행하려면 <code>hangul_helper_실행.bat</code>의 바로가기를 같은 폴더에 넣으세요.</p>
+     <p class="small muted">AD 도우미(바탕화면 비서)는 처음 실행할 때 스스로 '컴퓨터 켤 때 같이 켜기'를 켭니다. 끄고 켜기는 [파일 도구] 화면이나 비서 오른쪽 클릭 메뉴에서 바꿉니다.</p>
      <details class="small"><summary>데스크앱과 달라지는 점</summary><p class="muted pre">· 알림은 이 화면(탭이나 설치한 앱 창)이 열려 있을 때 울립니다. 닫혀 있으면 울리지 않습니다.
 · 트레이 아이콘·항상 위·창 투명도는 브라우저에서는 할 수 없습니다.
 · 자료는 이 브라우저에만 저장됩니다. 다른 PC에서 쓰려면 백업 파일로 옮기세요.</p></details></div>
@@ -7487,10 +7559,9 @@ function out(o) {
       save("collect");
     };
     $("[data-del]", main2).onclick = async () => {
-      if (await confirmBox("“" + c.title + "” 취합을 지울까요?", "지우기", true)) {
-        list().splice(list().indexOf(c), 1);
+      if (await confirmBox("“" + c.title + "” 취합을 지울까요? (휴지통에 " + TRASH_DAYS + "일 보관)", "지우기", true)) {
+        trashFrom("collects", c);
         cur = null;
-        save("collect");
       }
     };
   }
@@ -7531,7 +7602,11 @@ function out(o) {
     return d.getMonth() + 1 + ". " + d.getDate() + ".(" + "일월화수목금토"[d.getDay()] + ")";
   };
   var inR = (ds, a, b) => ds && ds >= a && ds <= b;
-  var doneDay = (x) => x.doneAt ? x.doneAt.slice(0, 10) : "";
+  var doneDay = (x) => {
+    if (!x.doneAt) return "";
+    const d = new Date(x.doneAt);
+    return isNaN(d) ? String(x.doneAt).slice(0, 10) : ymd(d);
+  };
   function collect(kind, from, to) {
     const [A, B, label] = periodOf(kind, from, to);
     const a = ymd(A), b = ymd(B);
@@ -7870,7 +7945,7 @@ function out(o) {
   var appUrl = () => location.origin + location.pathname;
   var FEATURES = [
     ["📄", "공문 작업실", "기안문·에듀파인 품의·계획서·결과보고·가정통신문·회의록을 AI로 쓰고, 용지에서 바로 고치고, 수정 요청과 점검까지. API가 막히면 요청문을 복사해 Gemini·Claude·ChatGPT로 이어 갑니다."],
-    ["🧰", "한글 파일 도구", "한글 파일 용량 줄이기, PDF 변환, 여러 파일 하나로 합치기. 비서에게 파일을 끌어 놓으면 할 일을 골라 줍니다."],
+    ["🧰", "파일 도구 · 폴더 정리", "한글 파일 용량 줄이기, PDF 변환, 여러 파일 하나로 합치기. 다운로드·바탕화면에 흩어진 파일은 버튼 하나로 종류별 폴더에 정리하고, 되돌릴 수도 있습니다."],
     ["📅", "마감·일정·업무", "공문을 붙여 넣으면 마감·일정·업무로 자동 정리. 달력, 반복 일정, 기한 알림."],
     ["🙋", "화면 비서 바이브·비비", "오늘 일정과 마감을 알려 주고, 파일 변환을 도와주는 비서. 켜고 끌 수 있습니다."],
     ["📋", "제출·취합 현황 · 기한 계산", "대상 명단과 받은 파일로 제출·미제출을 자동 표시하고 독촉 문구까지. 공휴일을 뺀 근무일로 기한을 거꾸로 셉니다."],
@@ -8051,6 +8126,626 @@ function out(o) {
     await save("demo");
   }
 
+  // js/extras.js — v1.1: 반복 일정 · 휴지통 · 통합 검색 · 캘린더 파일 · 알림 안내 · PC 폴더 정리
+  init_util();
+  init_store();
+  init_config();
+
+  // ---------- 빈 화면(비서 그림과 함께 다음에 할 일을 알려 줌)
+  function emptyState(expr2, title, sub) {
+    const el = h('<div class="empty-state"><img alt="" draggable="false"><div><b></b><p class="muted small"></p></div></div>');
+    $("img", el).src = src(expr2 || "ok");
+    $("b", el).textContent = title;
+    $("p", el).textContent = sub || "";
+    return el;
+  }
+
+  // ---------- 반복: 다음 회차 만들기 · 지난 반복 일정 자동 넘김
+  function repeatId(id, nd) {
+    return String(id || "it").replace(/_r\d{8}$/, "") + "_r" + nd.replace(/-/g, "");
+  }
+  function shiftEnd(it, nd) {
+    if (!it.end_date) return "";
+    const a = parseDate(it.date), e = parseDate(it.end_date), n = parseDate(nd);
+    if (!a || !e || !n || e <= a) return "";
+    return ymd(addDays(n, diffDays(e, a)));
+  }
+  function makeNext(it, kind, nd, keepTs) {
+    const arr = state[KIND_KEY[kind]];
+    const nid = repeatId(it.id, nd);
+    if (arr.some((x) => x.id === nid)) return null;
+    if (arr.some((x) => x !== it && !x.done && x.repeat === it.repeat && x.title === it.title && x.date === nd)) return null;
+    const copy = { ...it };
+    delete copy.doneAt;
+    delete copy.autoDone;
+    delete copy.images_legacy;
+    return addItem(kind, { ...copy, id: nid, done: false, date: nd, end_date: shiftEnd(it, nd), link_id: "", images: [], ts: keepTs ? it.ts : nowStamp() });
+  }
+  // 날짜가 지난 반복 '일정'은 지난 회차를 기록으로 남기고 다음 회차로 넘깁니다(✓를 누르지 않아도 달력에 계속 이어지게).
+  function rollRepeats() {
+    const t2 = todayStr();
+    let made = 0;
+    for (const it of state.schedules.slice()) {
+      if (it.done || it.hidden || !it.repeat || !it.date || (it.end_date || it.date) >= t2) continue;
+      const dates = [];
+      let d = it.date, guard = 0;
+      while (guard++ < 800) {
+        d = nextDate(d, it.repeat);
+        if (!d) break;
+        dates.push(d);
+        if (d >= t2) break;
+      }
+      if (!dates.length || dates[dates.length - 1] < t2) continue;
+      const chain = dates.length > 6 ? dates.slice(-1) : dates;
+      let cur2 = it;
+      for (const nd of chain) {
+        const nx = makeNext(cur2, "일정", nd, true);
+        const dd = parseDate(cur2.date);
+        const [hh, mm] = String(cur2.time || "00:00").split(":").map(Number);
+        dd.setHours(hh || 0, mm || 0, 0, 0);
+        cur2.done = true;
+        cur2.autoDone = true;
+        cur2.doneAt = dd.toISOString();
+        if (!nx) break;
+        cur2 = nx;
+        made++;
+      }
+    }
+    if (made) save("roll");
+    return made;
+  }
+  // 달력에서 아직 만들어지지 않은 앞날의 회차를 흐리게 보여 주는 줄
+  function ghostRow(x, k) {
+    const el = h('<div class="item ghost"><div class="item-in"><span class="ghost-ic" title="반복">🔁</span><div class="item-main"><div class="item-title clickable"></div><div class="item-meta"></div></div><div class="item-side"><span class="pr"></span></div></div></div>');
+    $(".item-title", el).textContent = x.title || "(제목 없음)";
+    $(".item-meta", el).textContent = [k, x.time, x.place, "예정 · 지금 회차 " + dateLabel(x.date)].filter(Boolean).join(" · ");
+    $(".pr", el).textContent = x.repeat;
+    $(".item-title", el).onclick = () => showDetail(x, k);
+    return el;
+  }
+
+  // ---------- 휴지통: 지운 항목을 30일 동안 보관(이 기기에만)
+  var TRASH_DAYS = 30;
+  var TRASH_LABEL = { deadlines: "마감", schedules: "일정", tasks: "업무", memos: "메모", snippets: "문구", contacts: "연락처", collects: "취합" };
+  function trashPut(key, item) {
+    if (!Array.isArray(state.trash)) state.trash = [];
+    state.trash.unshift({ key, item, at: nowStamp(), day: todayStr() });
+  }
+  function trashItem(item) {
+    for (const key of Object.values(KIND_KEY)) {
+      const i = state[key].indexOf(item);
+      if (i >= 0) {
+        state[key].splice(i, 1);
+        trashPut(key, item);
+        save("del");
+        return true;
+      }
+    }
+    return false;
+  }
+  function trashFrom(key, item) {
+    const i = (state[key] || []).indexOf(item);
+    if (i < 0) return false;
+    state[key].splice(i, 1);
+    trashPut(key, item);
+    save("del");
+    return true;
+  }
+  function trashDrop(entry) {
+    for (const n of entry.item && entry.item.images || []) imgDel(n);
+  }
+  function purgeTrash() {
+    if (!Array.isArray(state.trash) || !state.trash.length) return 0;
+    const lim = ymd(addDays(/* @__PURE__ */ new Date(), -TRASH_DAYS));
+    const keep = [], gone = [];
+    for (const e of state.trash) ((e.day || "") < lim ? gone : keep).push(e);
+    while (keep.length > 500) gone.push(keep.pop());
+    if (!gone.length) return 0;
+    gone.forEach(trashDrop);
+    state.trash = keep;
+    save("settings");
+    return gone.length;
+  }
+  function renderTrash(el) {
+    el.innerHTML = "";
+    const list2 = Array.isArray(state.trash) ? state.trash : [];
+    const page = h(`<div class="page trash"><div class="page-head row between wrap gap"><div><h2>🗑 휴지통</h2><p class="muted">지운 항목을 ${TRASH_DAYS}일 동안 보관하고, 그 뒤에는 저절로 비웁니다. 이 기기에만 보관돼요.</p></div>
+    <button class="btn ghost" data-empty ${list2.length ? "" : "disabled"}>휴지통 비우기</button></div><div data-list></div></div>`);
+    el.appendChild(page);
+    const box = $("[data-list]", page);
+    if (!list2.length) box.appendChild(emptyState("ok", "휴지통이 비어 있어요", "지운 마감·일정·업무·메모·문구·연락처·취합이 여기에 모입니다."));
+    const today = parseDate(todayStr());
+    for (const e of list2) {
+      const it = e.item || {};
+      const d0 = parseDate(e.day);
+      const left = TRASH_DAYS - (d0 ? diffDays(today, d0) : 0);
+      const row2 = h('<div class="item trash-row"><div class="item-in"><span class="pill"></span><div class="item-main"><div class="item-title"></div><div class="item-meta"></div></div><div class="item-side"><button class="btn sm" data-back>되살리기</button><button class="icon-btn" data-kill title="완전히 지우기">✕</button></div></div></div>');
+      $(".pill", row2).textContent = TRASH_LABEL[e.key] || "항목";
+      $(".item-title", row2).textContent = it.title || it.name || "(제목 없음)";
+      $(".item-meta", row2).textContent = [it.date ? dateLabel(it.date) : "", "지운 때 " + e.at, left > 1 ? left + "일 뒤 비워짐" : "곧 비워짐"].filter(Boolean).join(" · ");
+      $("[data-back]", row2).onclick = () => {
+        const arr = Array.isArray(state[e.key]) ? state[e.key] : state[e.key] = [];
+        if (!it.id || arr.some((x) => x.id === it.id)) it.id = newId(String(e.key || "it").slice(0, 2));
+        arr.push(it);
+        state.trash.splice(state.trash.indexOf(e), 1);
+        save("untrash");
+        toast("되살렸습니다: " + clip(it.title || it.name || "", 24));
+      };
+      $("[data-kill]", row2).onclick = async () => {
+        if (!await confirmBox("“" + clip(it.title || it.name || "", 30) + "”을(를) 완전히 지울까요? 되살릴 수 없습니다.", "완전히 지우기", true)) return;
+        trashDrop(e);
+        state.trash.splice(state.trash.indexOf(e), 1);
+        save("settings");
+      };
+      box.appendChild(row2);
+    }
+    $("[data-empty]", page).onclick = async () => {
+      if (!await confirmBox("휴지통의 " + list2.length + "건을 모두 완전히 지울까요? 되살릴 수 없습니다.", "비우기", true)) return;
+      state.trash.forEach(trashDrop);
+      state.trash = [];
+      save("settings");
+      toast("휴지통을 비웠습니다.");
+    };
+  }
+
+  // ---------- 통합 검색 (Ctrl+K)
+  var KIND_ICON = { 마감: "⏰", 일정: "📅", 업무: "☑", 메모: "📝" };
+  function searchAll(q2) {
+    const n = String(q2 || "").trim().toLowerCase();
+    if (!n) return [];
+    const hit = (...xs) => xs.some((s) => String(s || "").toLowerCase().includes(n));
+    const out = [];
+    for (const [k, key] of Object.entries(KIND_KEY)) {
+      const rows = [];
+      for (const x of state[key]) {
+        if (x.hidden || !hit(x.title, x.body, x.place)) continue;
+        rows.push({ g: k, icon: KIND_ICON[k], title: x.title || "(제목 없음)", done: !!x.done, sort: (x.done ? "1" : "0") + (x.date || "9999"), sub: [x.date ? dateLabel(x.date) : "", x.time, x.place, x.done ? "완료" : "", hit(x.title) ? "" : clip(x.body, 46)].filter(Boolean).join(" · "), run: () => showDetail(x, k) });
+      }
+      rows.sort((a, b) => a.sort.localeCompare(b.sort));
+      out.push(...rows.slice(0, 12));
+    }
+    for (const x of state.snippets) if (hit(x.title, x.body)) out.push({ g: "문구", icon: "📌", title: x.title, sub: "누르면 복사 · " + clip(x.body, 50), run: async () => {
+      await copyText(x.body);
+      toast("복사: " + clip(x.title, 20));
+    } });
+    for (const c of state.contacts) if (hit(c.name, c.org, c.dept, c.rank, c.mobile, c.office, c.email, c.memo)) out.push({ g: "연락처", icon: "👥", title: [c.name, c.rank].filter(Boolean).join(" "), sub: [c.org, c.dept, c.mobile || c.office].filter(Boolean).join(" · "), run: () => {
+      go("contact");
+      setTimeout(() => {
+        const i = $("#main [data-q]");
+        if (i) {
+          i.value = c.name || q2;
+          i.dispatchEvent(new Event("input"));
+        }
+      }, 150);
+    } });
+    for (const c of state.collects || []) if (hit(c.title, c.memo) || (c.targets || []).some((t2) => hit(t2.name))) out.push({ g: "제출·취합", icon: "📋", title: c.title, sub: stat(c).s + "/" + stat(c).n + " 제출", run: () => {
+      cur = c.id;
+      go("collect");
+    } });
+    for (const g of state.gmHistory || []) if (hit(g.title)) out.push({ g: "공문 보관함", icon: "📄", title: g.title || "(제목 없음)", sub: g.at || "", run: () => go("gongmun") });
+    for (const [k, v] of Object.entries(VIEWS)) if (hit(v.label)) out.push({ g: "메뉴", icon: v.icon, title: v.label, sub: "화면 열기", run: () => go(k) });
+    return out.slice(0, 60);
+  }
+  function openSearch() {
+    if (hostDoc().querySelector(".search-box")) return;
+    const body = h('<div class="search-box"><div class="sr-in"><span aria-hidden="true">🔍</span><input class="inp" placeholder="마감·일정·업무·메모·문구·연락처·취합에서 찾기" autocomplete="off" spellcheck="false"></div><div class="sr-list" data-list></div><p class="muted small sr-hint">↑ ↓ 고르기 · Enter 열기 · Esc 닫기</p></div>');
+    const input = $("input", body), listEl = $("[data-list]", body);
+    let results = [], sel = 0, closeFn = () => {
+    };
+    const pick = (r) => {
+      closeFn(null);
+      setTimeout(() => r.run(), 0);
+    };
+    const draw = () => {
+      listEl.innerHTML = "";
+      if (!input.value.trim()) {
+        listEl.innerHTML = '<p class="muted small sr-tip">제목·내용·장소·이름·전화번호 어디든 들어 있는 글자로 찾습니다. 메뉴 이름(예: QR, 휴지통)을 쳐도 바로 열 수 있어요.</p>';
+        return;
+      }
+      if (!results.length) {
+        listEl.innerHTML = '<p class="muted sr-tip">찾은 것이 없어요. 다른 낱말로 찾아보세요.</p>';
+        return;
+      }
+      let g = "";
+      results.forEach((r, i) => {
+        if (r.g !== g) {
+          g = r.g;
+          listEl.appendChild(h('<div class="sr-g">' + esc(g) + "</div>"));
+        }
+        const row2 = h('<button class="sr-row' + (i === sel ? " on" : "") + (r.done ? " done" : "") + '"><span class="sr-ic">' + r.icon + '</span><span class="sr-t"><b></b><small></small></span></button>');
+        $("b", row2).textContent = r.title;
+        $("small", row2).textContent = r.sub || "";
+        row2.onclick = () => pick(r);
+        row2.onmousemove = () => {
+          if (sel !== i) {
+            sel = i;
+            $$(".sr-row", listEl).forEach((x, j) => x.classList.toggle("on", j === sel));
+          }
+        };
+        listEl.appendChild(row2);
+      });
+      const on2 = $(".sr-row.on", listEl);
+      if (on2) on2.scrollIntoView({ block: "nearest" });
+    };
+    input.addEventListener("input", () => {
+      results = searchAll(input.value);
+      sel = 0;
+      draw();
+    });
+    input.addEventListener("keydown", (e) => {
+      if (e.isComposing) return;
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        if (!results.length) return;
+        sel = (sel + (e.key === "ArrowDown" ? 1 : -1) + results.length) % results.length;
+        draw();
+      } else if (e.key === "Enter" && results[sel]) {
+        e.preventDefault();
+        pick(results[sel]);
+      }
+    });
+    draw();
+    openModal({ title: "🔍 통합 검색", body, wide: true, buttons: [{ label: "닫기", value: null }], onOpen: (b, close) => {
+      closeFn = close;
+    } });
+  }
+
+  // ---------- 일정을 캘린더 파일(.ics)로 내보내기
+  function icsText(s) {
+    return String(s || "").replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
+  }
+  function icsFold(line2) {
+    const enc = new TextEncoder();
+    let out = "", cur2 = "", bytes = 0;
+    for (const ch of line2) {
+      const b = enc.encode(ch).length;
+      if (bytes + b > 73) {
+        out += cur2 + "\r\n ";
+        cur2 = "";
+        bytes = 1;
+      }
+      cur2 += ch;
+      bytes += b;
+    }
+    return out + cur2;
+  }
+  function buildIcs(pairs) {
+    const L2 = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//SmartVibe//AD Admin Desk//KO", "CALSCALE:GREGORIAN", "METHOD:PUBLISH", "X-WR-CALNAME:AD 일정", "X-WR-TIMEZONE:Asia/Seoul", "BEGIN:VTIMEZONE", "TZID:Asia/Seoul", "BEGIN:STANDARD", "DTSTART:19700101T000000", "TZOFFSETFROM:+0900", "TZOFFSETTO:+0900", "TZNAME:KST", "END:STANDARD", "END:VTIMEZONE"];
+    const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[-:]/g, "").slice(0, 15) + "Z";
+    const num = (ds) => ds.replace(/-/g, "");
+    const FREQ = { 매일: "DAILY", 매주: "WEEKLY", 매월: "MONTHLY", 매년: "YEARLY" };
+    let n = 0;
+    for (const [k, x] of pairs) {
+      if (!parseDate(x.date)) continue;
+      const end = x.end_date && x.end_date > x.date && parseDate(x.end_date) ? x.end_date : x.date;
+      L2.push("BEGIN:VEVENT", "UID:" + (x.id || "ev" + n) + "@admin-desk", "DTSTAMP:" + stamp);
+      if (/^\d{2}:\d{2}$/.test(x.time || "")) {
+        const t2 = x.time.replace(":", "") + "00";
+        L2.push("DTSTART;TZID=Asia/Seoul:" + num(x.date) + "T" + t2);
+        if (end !== x.date) L2.push("DTEND;TZID=Asia/Seoul:" + num(end) + "T" + t2);
+        else L2.push(k === "일정" ? "DURATION:PT1H" : "DURATION:PT30M");
+      } else {
+        L2.push("DTSTART;VALUE=DATE:" + num(x.date), "DTEND;VALUE=DATE:" + num(ymd(addDays(parseDate(end), 1))));
+      }
+      L2.push("SUMMARY:" + icsText((k === "마감" ? "[마감] " : k === "업무" ? "[업무] " : "") + (x.title || "(제목 없음)")));
+      if (x.place) L2.push("LOCATION:" + icsText(x.place));
+      if (x.body) L2.push("DESCRIPTION:" + icsText(String(x.body).slice(0, 1500)));
+      if (!x.done && FREQ[x.repeat]) L2.push("RRULE:FREQ=" + FREQ[x.repeat]);
+      L2.push("END:VEVENT");
+      n++;
+    }
+    L2.push("END:VCALENDAR");
+    return { text: L2.map(icsFold).join("\r\n") + "\r\n", count: n };
+  }
+  async function exportIcs(y, m) {
+    const body = h(`<div class="form">
+    <label class="lbl">내보낼 범위</label><select class="inp" data-r><option value="future">오늘부터 앞으로</option><option value="month">지금 보는 달 (${y}년 ${m + 1}월)</option><option value="all">전체</option></select>
+    <label class="row gap" style="margin-top:10px"><input type="checkbox" data-dl checked> 마감도 함께 넣기</label>
+    <label class="row gap"><input type="checkbox" data-done> 완료한 것도 넣기</label>
+    <p class="muted small">받은 .ics 파일은 구글 캘린더(설정 → 가져오기·내보내기), 네이버 캘린더, 아웃룩에서 불러올 수 있어요. 반복 일정은 반복 규칙째로 들어갑니다. 내보낸 뒤 AD에서 고친 내용은 저절로 반영되지 않아요.</p></div>`);
+    const r = await openModal({ title: "⬇ 캘린더 파일로 내보내기", body, buttons: [{ label: "취소", value: null }, { label: "파일 받기", kind: "primary", onClick: (b) => ({ r: $("[data-r]", b).value, dl: $("[data-dl]", b).checked, done: $("[data-done]", b).checked }) }] });
+    if (!r) return;
+    const t2 = todayStr();
+    const mo = y + "-" + pad(m + 1);
+    const ok = (x) => !x.hidden && x.date && (r.done || !x.done) && (r.r === "all" || (r.r === "future" ? (x.end_date || x.date) >= t2 || !x.done && x.repeat : x.date.startsWith(mo) || x.date < mo && (x.end_date || "") >= mo));
+    const pairs = state.schedules.filter(ok).map((x) => ["일정", x]).concat(r.dl ? state.deadlines.filter(ok).map((x) => ["마감", x]) : []);
+    const ics = buildIcs(pairs);
+    if (!ics.count) return toast("내보낼 일정이 없어요.");
+    download(new Blob([ics.text], { type: "text/calendar;charset=utf-8" }), "AD_일정_" + t2 + ".ics");
+    toast(ics.count + "건을 캘린더 파일로 받았어요.", 3500);
+  }
+
+  // ---------- 알림 권한 안내(홈 화면에 한 번)
+  function notifyBar(page) {
+    try {
+      if (IS_DEMO || document.body.classList.contains("phone") || !("Notification" in window) || Notification.permission !== "default" || !state.settings.notify || localStorage.getItem("ad_notify_ask")) return;
+    } catch (e) {
+      return;
+    }
+    const bar = h('<div class="card notify-ask"><span>🔔 일정·마감을 <b>윈도우 알림</b>으로도 받을 수 있어요. <small class="muted">AD 창이 열려 있는 동안 울립니다.</small></span><span class="grow"></span><button class="btn sm primary" data-on>알림 켜기</button><button class="btn sm ghost" data-no>괜찮아요</button></div>');
+    const done = () => {
+      try {
+        localStorage.setItem("ad_notify_ask", "1");
+      } catch (e) {
+      }
+      bar.remove();
+    };
+    $("[data-on]", bar).onclick = async () => {
+      let p = "default";
+      try {
+        p = await Notification.requestPermission();
+      } catch (e) {
+      }
+      done();
+      toast(p === "granted" ? "알림을 켰어요. 일정 시각과 마감 전에 알려 드릴게요." : "브라우저가 알림을 막고 있어요. 주소창 왼쪽 자물쇠(🔒)에서 알림을 허용할 수 있어요.", 5e3);
+    };
+    $("[data-no]", bar).onclick = done;
+    const hero = $(".hero", page);
+    if (hero) hero.after(bar);
+    else page.prepend(bar);
+  }
+
+  // ---------- PC 폴더 정리 (내 PC의 AD 도우미가 옮깁니다. 지우지 않고, 되돌릴 수 있습니다)
+  async function tidyCall(path, body, ms = 6e5) {
+    const ctl = new AbortController();
+    const t2 = setTimeout(() => ctl.abort(), ms);
+    try {
+      const r = await fetch(base() + path, body === void 0 ? { signal: ctl.signal } : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: ctl.signal });
+      let j = null;
+      try {
+        j = await r.json();
+      } catch (e) {
+      }
+      if (!r.ok) {
+        const er = new Error(j && j.error || "도우미 오류 " + r.status);
+        er.status = r.status;
+        throw er;
+      }
+      return j || {};
+    } finally {
+      clearTimeout(t2);
+    }
+  }
+  async function tidyState() {
+    const info = await pingSure();
+    if (!info) return { on: false };
+    if (!info.tidy) return { on: true, old: true, version: info.version };
+    try {
+      return { on: true, ...await tidyCall("/tidy/list", void 0, 8e3) };
+    } catch (e) {
+      return { on: true, error: e.message };
+    }
+  }
+  var tidyRedraw = null;
+  window.addEventListener("desk:tidied", () => {
+    if (tidyRedraw) tidyRedraw();
+  });
+  async function drawTidy(box) {
+    tidyRedraw = () => {
+      if (box.isConnected) drawTidy(box);
+    };
+    if (!box.children.length) box.innerHTML = '<p class="muted small">도우미를 확인하는 중…</p>';
+    const st = await tidyState();
+    if (!box.isConnected) return;
+    box.innerHTML = "";
+    if (!st.on || st.old || st.error) {
+      const msg = !st.on ? helperSeen() ? "AD 도우미가 잠들어 있어요. 깨우면 바로 쓸 수 있어요." : "폴더 정리는 내 PC의 <b>AD 도우미</b>가 합니다. 도우미를 받아 한 번 실행해 주세요." : st.old ? "지금 도우미(v" + esc(st.version || "") + ")에는 폴더 정리가 아직 없어요. 도우미가 스스로 새 버전으로 바뀌면 여기에 나타납니다. 바로 쓰려면 새 도우미를 받아 실행해 주세요." : esc(st.error);
+      const el2 = h('<div class="tidy-off"><p>' + msg + '</p><div class="row gap wrap">' + (!st.on && helperSeen() ? '<button class="btn primary" data-wake>도우미 깨우기</button>' : "") + (st.error ? "" : '<a class="btn' + (!st.on && helperSeen() ? "" : " primary") + '" href="' + HELPER_EXE_URL + '">⬇ AD 도우미 받기</a>') + '<button class="btn" data-re>다시 확인</button></div><p class="muted small" data-note></p></div>');
+      box.appendChild(el2);
+      $("[data-re]", el2).onclick = () => drawTidy(box);
+      const wk = $("[data-wake]", el2);
+      if (wk) wk.onclick = async () => {
+        wk.disabled = true;
+        const ok = await wakeAndWait(15, (m) => {
+          $("[data-note]", el2).textContent = m;
+        });
+        if (!ok) toast("도우미가 깨어나지 않았어요. AD-Hangul-Helper를 한 번 실행해 주세요.", 6e3);
+        drawTidy(box);
+      };
+      return;
+    }
+    const folders = st.folders || [];
+    const live2 = folders.filter((f) => f.exists);
+    const el = h(`<div class="tidy">
+    <div class="tidy-top"${live2.length ? "" : " hidden"}>
+      <button class="btn primary big" data-all>🧹 한 번에 정리</button>
+      <span class="muted small">등록한 폴더 ${live2.length}곳에 흩어진 파일을 종류별 폴더로 옮깁니다.</span>
+      <span class="grow"></span><button class="btn sm" data-undo hidden></button>
+    </div>
+    <div class="tidy-folders" data-fl></div>
+    <div class="tidy-add"><span class="small muted">${folders.length ? "폴더 더하기" : "정리할 폴더를 한 번만 골라 두면, 다음부터는 버튼 하나로 정리합니다."}</span><div class="row gap wrap" data-add></div></div>
+    <div class="tidy-opts small"><label class="row gap"><input type="checkbox" data-o="by_month"> 종류 폴더 안에서 연-월(예: 2026-12)로 한 번 더 나누기</label>
+      <label class="row gap"><input type="checkbox" data-o="folders"> 흩어진 폴더도 '폴더 모음'에 모으기</label></div>
+  </div>`);
+    box.appendChild(el);
+    const redraw = () => drawTidy(box);
+    const guard = async (fn) => {
+      try {
+        await fn();
+      } catch (e) {
+        toast(e.name === "AbortError" ? "도우미가 답하지 않아요. 잠시 뒤 다시 해 주세요." : e.message, 6e3);
+      }
+    };
+    const fl = $("[data-fl]", el);
+    for (const f of folders) {
+      const row2 = h('<div class="tidy-f' + (f.exists ? "" : " gone") + '"><span class="tf-ic">📁</span><div class="tf-main"><b></b><small class="tf-path"></small><small class="muted"></small></div><button class="btn sm primary" data-run>정리</button><button class="btn sm" data-pv>미리보기</button><button class="icon-btn" data-open title="폴더 열기">📂</button><button class="icon-btn" data-rm title="목록에서 빼기(폴더와 파일은 그대로)">✕</button></div>');
+      $("b", row2).textContent = f.name || "폴더";
+      $(".tf-path", row2).textContent = f.path;
+      $(".muted", row2).textContent = !f.exists ? "폴더를 찾지 못했어요(이름이 바뀌었거나 연결이 끊김)" : f.last ? "마지막 정리 " + f.last.at + " · " + f.last.moved + "개" : "아직 정리한 적 없음";
+      $("[data-run]", row2).disabled = $("[data-pv]", row2).disabled = $("[data-open]", row2).disabled = !f.exists;
+      $("[data-run]", row2).onclick = () => guard(() => tidyGo([f], redraw));
+      $("[data-pv]", row2).onclick = () => guard(() => tidyPreview([f], false));
+      $("[data-open]", row2).onclick = () => guard(() => tidyCall("/tidy/open", { id: f.id }));
+      $("[data-rm]", row2).onclick = () => guard(async () => {
+        await tidyCall("/tidy/remove", { id: f.id });
+        redraw();
+      });
+      fl.appendChild(row2);
+    }
+    const add = $("[data-add]", el);
+    for (const p of (st.presets || []).filter((x) => !x.registered)) {
+      const b = h('<button class="btn sm">＋ ' + esc(p.name) + "</button>");
+      b.title = p.path;
+      b.onclick = () => guard(async () => {
+        await tidyCall("/tidy/add", { preset: p.key });
+        redraw();
+      });
+      add.appendChild(b);
+    }
+    const pk = h('<button class="btn sm">＋ 다른 폴더 고르기…</button>');
+    pk.onclick = () => guard(async () => {
+      toast("폴더 고르기 창이 떴어요. 작업 표시줄에서 깜빡이면 눌러 주세요.", 4e3);
+      const r = await tidyCall("/tidy/add", { pick: true });
+      if (!r.cancelled) redraw();
+    });
+    add.appendChild(pk);
+    $$("[data-o]", el).forEach((c) => {
+      c.checked = !!(st.opts || {})[c.dataset.o];
+      c.onchange = () => guard(() => tidyCall("/tidy/opts", { opts: { [c.dataset.o]: c.checked } }));
+    });
+    $("[data-all]", el).onclick = () => guard(() => tidyGo(live2, redraw, true));
+    const ub = $("[data-undo]", el);
+    if (st.undo) {
+      ub.hidden = false;
+      ub.textContent = "↩ 방금 정리 되돌리기 (" + st.undo.name + " · " + st.undo.count + "개)";
+      ub.onclick = () => guard(async () => {
+        const r = await tidyCall("/tidy/undo", { run: st.undo.run });
+        toast("원래대로 돌려놨어요: " + r.restored + "개" + (r.missing ? " · 찾지 못한 파일 " + r.missing + "개" : ""), 5e3);
+        redraw();
+      });
+    }
+  }
+  // 미리보기(처음 정리하는 폴더는 꼭 거칩니다). confirm 이면 [정리 시작]을 눌러야 true
+  async function tidyPreview(folders, confirm) {
+    const body = h('<div class="tidy-pv"><p class="muted small">확인하는 중…</p></div>');
+    const p = openModal({ title: confirm ? "🧹 이렇게 정리할게요" : "미리보기", body, wide: true, buttons: confirm ? [{ label: "취소", value: false }, { label: "🧹 정리 시작", kind: "primary", value: true }] : [{ label: "닫기", value: false }] });
+    let html = "", total = 0;
+    for (const f of folders) {
+      let pv;
+      try {
+        pv = await tidyCall("/tidy/preview", { id: f.id }, 6e4);
+      } catch (e) {
+        html += '<div class="pv-f"><h4>📁 ' + esc(f.name) + '</h4><p class="red">' + esc(e.message) + "</p></div>";
+        continue;
+      }
+      total += pv.total;
+      html += '<div class="pv-f"><h4>📁 ' + esc(f.name) + ' <small class="muted">' + esc(f.path) + "</small></h4>" + (pv.total ? '<div class="pv-cats">' + pv.cats.map((c) => '<div class="pv-cat"><span>' + c.icon + "</span><b>" + esc(c.name) + "</b><em>" + c.count + "개</em><small>" + esc(c.samples.join(", ")) + (c.count > c.samples.length ? " …" : "") + "</small></div>").join("") + "</div>" : '<p class="muted">옮길 파일이 없어요. 이미 깔끔합니다.</p>') + (pv.skippedCount ? '<p class="muted small">그대로 두는 파일 ' + pv.skippedCount + "개 (숨김·바로 가기·받는 중·방금 바뀐 파일)</p>" : "") + "</div>";
+    }
+    body.innerHTML = html + '<p class="muted small">폴더 바로 아래에 흩어진 파일만 옮깁니다. 지우지 않고, 하위 폴더 속은 건드리지 않아요. 같은 이름이 있으면 (2)를 붙이고, 끝난 뒤 [되돌리기]로 원래 자리에 돌려놓을 수 있어요.</p>';
+    const ok = await p;
+    return !!ok && (total > 0 || !confirm ? !!ok : (toast("옮길 파일이 없어요. 이미 깔끔합니다."), false));
+  }
+  async function tidyGo(folders, redraw, all) {
+    if (!folders.length) return;
+    const fresh = folders.filter((f) => !f.last);
+    if (fresh.length && !await tidyPreview(fresh, true)) return;
+    await tidyShow(() => tidyCall("/tidy/run", all ? { all: true } : { id: folders[0].id }), folders.map((f) => f.name).join(" · "));
+    if (redraw) redraw();
+  }
+  // 정리되는 모습을 보여 주는 창: 파일이 종류별 폴더로 차례차례 들어갑니다
+  function tidyShow(runner, label) {
+    const body = h('<div class="tidy-show"><div class="ts-status" data-st><span class="ts-spin"></span><span>' + esc(label) + ' 정리하는 중…</span></div><div class="ts-bins" data-bins></div><div class="ts-ticker" data-tick></div><div class="ts-sum" data-sum hidden></div></div>');
+    let runs = null;
+    return openModal({
+      title: "🧹 폴더 정리",
+      body,
+      wide: true,
+      focus: false,
+      buttons: [{ label: "↩ 되돌리기", onClick: async () => {
+        if (!runs) return false;
+        let back = 0;
+        try {
+          for (const r of runs) if (r.run) back += (await tidyCall("/tidy/undo", { run: r.run })).restored;
+        } catch (e) {
+          toast(e.message, 6e3);
+          return false;
+        }
+        toast("원래대로 돌려놨어요: " + back + "개", 4e3);
+        return null;
+      } }, { label: "닫기", kind: "primary", value: null }],
+      onOpen: async (b) => {
+        const foot = b.parentElement.querySelector(".modal-foot");
+        const undoBtn = foot && foot.children[0];
+        if (undoBtn) undoBtn.hidden = true;
+        const stEl = $("[data-st]", b), bins = $("[data-bins]", b), tick2 = $("[data-tick]", b), sum = $("[data-sum]", b);
+        let res;
+        try {
+          res = await runner();
+        } catch (e) {
+          stEl.innerHTML = "<span>⚠ " + esc(e.name === "AbortError" ? "도우미가 답하지 않아요. 잠시 뒤 다시 해 주세요." : e.message) + "</span>";
+          return;
+        }
+        runs = res.runs || [];
+        const all = [], icon = {};
+        for (const r of runs) {
+          for (const c of r.cats || []) icon[c.name] = c.icon;
+          for (const m of r.moved || []) all.push(m);
+        }
+        const binEl = {};
+        const bin = (cat) => {
+          if (!binEl[cat]) {
+            const el = h('<div class="ts-bin"><span class="ts-ic">' + (icon[cat] || "📁") + '</span><b></b><em>0</em></div>');
+            $("b", el).textContent = cat;
+            bins.appendChild(el);
+            binEl[cat] = { el, n: 0 };
+          }
+          return binEl[cat];
+        };
+        const calm = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        const step = Math.max(1, Math.ceil(all.length / 80));
+        const gap = calm ? 0 : Math.max(18, Math.min(80, 2800 / Math.max(1, all.length)));
+        let shown = 0;
+        for (let i = 0; i < all.length; i += step) {
+          if (!b.isConnected) break;
+          const chunk = all.slice(i, i + step);
+          let last = null;
+          for (const m of chunk) {
+            last = bin(m.cat);
+            last.n++;
+            $("em", last.el).textContent = last.n;
+          }
+          shown += chunk.length;
+          if (last && gap) {
+            last.el.classList.remove("pop");
+            void last.el.offsetWidth;
+            last.el.classList.add("pop");
+          }
+          tick2.textContent = chunk[chunk.length - 1].name + "  →  " + chunk[chunk.length - 1].cat;
+          $("span:last-child", stEl).textContent = "정리하는 중… " + shown + " / " + all.length;
+          if (gap) await new Promise((r) => setTimeout(r, gap));
+        }
+        tick2.textContent = "";
+        const total = all.length;
+        const skipped = runs.reduce((a, r) => a + (r.skippedCount || 0), 0);
+        const errs = runs.reduce((a, r) => a.concat(r.errors || []), []);
+        const fails = runs.filter((r) => r.fail);
+        stEl.innerHTML = "<span>" + (total ? "✅ <b>" + total + "개</b>를 " + Object.keys(binEl).length + "개 폴더로 정리했어요." : "👍 옮길 파일이 없었어요. 이미 깔끔합니다.") + "</span>";
+        stEl.classList.add("done");
+        sum.hidden = false;
+        sum.innerHTML = (runs.length > 1 ? "<ul>" + runs.map((r) => "<li>📁 " + esc((r.folder || {}).name || "폴더") + " — " + (r.fail ? esc(r.fail) : (r.total || 0) + "개") + "</li>").join("") + "</ul>" : fails.length ? '<p class="red">' + esc(fails[0].fail) + "</p>" : "") + (skipped ? '<p class="muted small">그대로 둔 파일 ' + skipped + "개 (숨김·바로 가기·받는 중·방금 바뀐 파일)</p>" : "") + (errs.length ? '<p class="small"><b class="red">옮기지 못한 파일 ' + errs.length + "개</b> — " + esc(errs.slice(0, 5).map((x) => x.name).join(", ")) + (errs.length > 5 ? " 외" : "") + " (열려 있는 파일이면 닫고 다시 정리하세요)</p>" : "");
+        if (undoBtn && total) undoBtn.hidden = false;
+      }
+    });
+  }
+  // 홈의 [폴더 정리] 단추: 등록한 폴더가 있으면 바로 정리, 없으면 파일 도구 화면으로
+  async function quickTidy() {
+    const st = await tidyState();
+    const live2 = st.on && !st.old && !st.error ? (st.folders || []).filter((f) => f.exists) : [];
+    if (live2.length) {
+      try {
+        await tidyGo(live2, null, true);
+      } catch (e) {
+        toast(e.message, 6e3);
+      }
+      return;
+    }
+    go("files");
+    setTimeout(() => {
+      const c = document.querySelector("[data-tidycard]");
+      if (c) c.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 250);
+  }
+
   // js/app.js
   init_util();
   var VIEWS = {
@@ -8068,7 +8763,8 @@ function out(o) {
     yeobi: { label: "여비정산", icon: "🚗", group: "문서", render: renderYeobi, sticky: true },
     snippet: { label: "자주 쓰는 문구", icon: "📌", group: "자료", render: renderSnippets },
     contact: { label: "연락처", icon: "👥", group: "자료", render: renderContacts },
-    settings: { label: "설정·백업", icon: "⚙", group: "관리", render: renderSettings, sticky: true }
+    settings: { label: "설정·백업", icon: "⚙", group: "관리", render: renderSettings, sticky: true },
+    trash: { label: "휴지통", icon: "🗑", group: "관리", render: renderTrash, badge: () => 0 }
   };
   var current = "home";
   var IS_PHONE = window.matchMedia("(max-width: 820px)").matches && /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
@@ -8140,6 +8836,7 @@ function out(o) {
     <a class="made" href="${APP.instaUrl}" target="_blank" rel="noopener">${APP.credit}</a>
     <span class="grow"></span><span class="clock" data-clock></span>
     <button class="btn sm sync-btn" data-sync title="폰·PC 동기화" hidden>☁</button>
+    <button class="btn sm search-btn" data-search title="통합 검색 (Ctrl+K)">🔍 <span>검색</span><kbd>Ctrl K</kbd></button>
     <button class="btn sm" data-quick title="붙여넣어 등록 (Alt+N)">＋ 빠른 등록</button>
     <button class="btn sm" data-popav title="브라우저를 내려도 바탕화면 맨 위에 비서가 떠 있어요"></button>
     <button class="btn sm" data-av title="화면 비서 켜기/끄기"></button>`;
@@ -8175,6 +8872,7 @@ function out(o) {
     });
     drawPop();
     $("[data-quick]", hd).onclick = quickAdd;
+    $("[data-search]", hd).onclick = openSearch;
     const sb = $("[data-sync]", hd);
     const drawSync2 = (s) => {
       sb.hidden = !isConnected();
@@ -8293,6 +8991,22 @@ function out(o) {
       const dl = state.deadlines.filter((x) => !x.done && !x.hidden && x.date === t2);
       if (dl.length) notify("dl_" + t2, "📌 오늘 마감 " + dl.length + "건", dl.slice(0, 3).map((x) => "· " + clip(x.title, 30) + (x.time ? " " + x.time : "")).join("\n"));
     }
+    const byTime = {};
+    for (const x of state.deadlines) {
+      if (x.done || x.hidden || x.date !== t2 || !/^\d{2}:\d{2}$/.test(x.time || "")) continue;
+      (byTime[x.time] = byTime[x.time] || []).push(x);
+    }
+    for (const [tm, arr] of Object.entries(byTime)) {
+      const [hh, mm] = tm.split(":").map(Number);
+      const m = hh * 60 + mm;
+      if (nowMin >= m - 60 && nowMin < m) notify("dl1h_" + tm + t2, "⏰ " + tm + " 마감 " + arr.length + "건 · " + (m - nowMin) + "분 남았어요", arr.slice(0, 3).map((x) => "· " + clip(x.title, 30)).join("\n"));
+    }
+    if (now.getHours() >= 16) {
+      const tmr = ymd(addDays(now, 1));
+      const nx = ymd(toWorkday(addDays(now, 1), 1));
+      const nd = state.deadlines.filter((x) => !x.done && !x.hidden && x.date && x.date > t2 && x.date <= nx);
+      if (nd.length) notify("dleve_" + t2, "📌 " + (nx === tmr ? "내일" : "다음 근무일(" + dateLabel(nx) + ")까지") + " 마감 " + nd.length + "건", nd.slice(0, 3).map((x) => "· " + clip(x.title, 30) + (x.time ? " " + x.time : "")).join("\n"));
+    }
   }
   function boot() {
     header2();
@@ -8317,6 +9031,11 @@ function out(o) {
       if (document.hidden) flush();
     });
     document.addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        openSearch();
+        return;
+      }
       if (e.altKey && e.key.toLowerCase() === "n") {
         e.preventDefault();
         quickAdd();
@@ -8326,6 +9045,11 @@ function out(o) {
         if (undoSnooze()) e.preventDefault();
       }
     });
+    purgeTrash();
+    rollRepeats();
+    onChange((reason) => {
+      if (reason === "import" || reason === "restore") setTimeout(rollRepeats, 0);
+    });
     const first = location.hash.slice(1);
     go(first && first !== "intro" ? first : "home");
     checkAlarms();
@@ -8334,6 +9058,10 @@ function out(o) {
     setInterval(() => {
       if (todayStr() !== day) {
         day = todayStr();
+        if (!IS_DEMO) dailyBackup().catch(() => {
+        });
+        purgeTrash();
+        rollRepeats();
         rerender("day");
       }
     }, 6e4);
