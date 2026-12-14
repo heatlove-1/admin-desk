@@ -878,7 +878,8 @@ label.tw { cursor: pointer }
 @media (max-width: 820px) { .tidy-sum { flex-basis: 100%; white-space: normal } }
 
 /* ---- 짧은 주소 ---- */
-.short-box { margin: 6px 0 4px }
+.short-box { margin: 8px 0 6px; padding: 10px 12px; border: 1px dashed color-mix(in srgb, var(--accent) 45%, transparent); border-radius: 12px; background: color-mix(in srgb, var(--accent) 5%, var(--card)) }
+.short-head { margin-bottom: 8px }
 .short-box [data-short-out] { margin-top: 8px; padding: 8px 10px; border-radius: 10px; background: color-mix(in srgb, var(--accent) 7%, var(--card)); }
 .short-ok b { font-size: 1.05em; user-select: all }
 .short-long { margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }

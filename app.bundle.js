@@ -347,7 +347,7 @@
         sub: "Admin Desk",
         tagline: "교육행정 업무 데스크 · 행정직·관리직용",
         version: "1.3.1",
-        build: "1214.0908",
+        build: "1214.1102",
         // 묶을 때 날짜·시각이 들어갑니다(새 버전이 적용됐는지 확인용)
         credit: "Made by SmartVibe",
         maker: "SmartVibe",
@@ -4130,7 +4130,7 @@
         <button class="tile" data-go="files"><span>🧰</span><b>파일 도구</b><small>용량 줄이기·PDF·합치기</small></button>
         <button class="tile" data-tidy title="등록한 폴더에 흩어진 파일을 종류별 폴더로 한 번에 정리"><span>🧹</span><b>폴더 정리</b><small>흩어진 파일 한 번에</small></button>
         <button class="tile" data-go="yeobi"><span>🚗</span><b>여비정산</b><small>출장문서 생성기</small></button>
-        <button class="tile" data-go="qr"><span>🔳</span><b>QR 만들기</b><small>설문·안내 링크</small></button>
+        <button class="tile" data-go="qr"><span>🔳</span><b>QR · 짧은 주소</b><small>긴 링크 줄이기·QR</small></button>
       </div></div>
     <div class="card today-card"><div class="row between wrap gap"><h3>🔥 오늘 할 일 <span class="pill today-pill">${todayList.length - doneN}건 남음 · ${doneN}/${todayList.length} 완료 · 내일 ${tmrN}건</span></h3>
       <div class="progress"><i style="width:${todayList.length ? Math.round(doneN / todayList.length * 100) : 0}%"></i></div></div><div data-l="today"></div></div>
@@ -7285,13 +7285,14 @@ function out(o) {
   function renderQR(el) {
     el.innerHTML = "";
     const hist = loadHist();
-    const page = h(`<div class="page qrtool"><div class="page-head"><h2>🔳 QR 만들기</h2><p class="muted">설문·신청서 링크, 안내 주소, 짧은 글을 QR로 만들어 공문·안내문·포스터에 붙입니다. 만든 QR은 이 PC 안에서만 만들어집니다. 주소가 너무 길면 ✂ 짧은 주소로 바꾼 뒤 QR을 만들면 더 잘 읽혀요(이때만 주소가 단축 사이트로 전송됩니다).</p></div>
+    const page = h(`<div class="page qrtool"><div class="page-head"><h2>🔳 QR · ✂ 짧은 주소</h2><p class="muted">긴 설문·신청서 링크를 <b>짧은 주소</b>로 줄이고, 그대로 <b>QR</b>로 만들어 안내문·포스터에 붙입니다. QR은 이 PC 안에서 만들어지고, 짧은 주소를 만들 때만 주소가 단축 사이트(is.gd)로 전송됩니다.</p></div>
     <div class="qr-grid">
       <div class="card">
         <label class="lbl">주소 또는 글</label>
         <textarea class="inp" rows="3" data-t placeholder="예: https://forms.gle/…  (구글 설문, 네이버 폼, 홈페이지 주소 등)"></textarea>
         <div class="short-box">
-          <div class="row gap wrap"><button class="btn sm" data-short>✂ 짧은 주소로 바꾸기</button>
+          <div class="short-head"><b>✂ 짧은 주소 만들기</b> <span class="muted small">주소가 길면 눌러 보세요 — 예: https://is.gd/busan_survey</span></div>
+          <div class="row gap wrap"><button class="btn sm primary" data-short>✂ 짧은 주소로 바꾸기</button>
             <select class="inp sm" data-svc title="v.gd는 열기 전에 원래 주소를 한 번 보여 줘서 학생용으로 더 안전해요"><option value="is.gd">is.gd · 바로 열림</option><option value="v.gd">v.gd · 미리보기 뒤 열림</option></select>
             <input class="inp sm" data-alias placeholder="이름 (선택, 예: busan_survey)" maxlength="30" style="max-width:210px"></div>
           <div class="small" data-short-out hidden></div>
@@ -8147,7 +8148,7 @@ function out(o) {
     ["📅", "마감·일정·업무", "공문을 붙여 넣으면 마감·일정·업무로 자동 정리. 달력, 반복 일정, 기한 알림."],
     ["🙋", "화면 비서 바이브·비비", "오늘 일정과 마감을 알려 주고, 파일 변환을 도와주는 비서. 켜고 끌 수 있습니다."],
     ["📋", "제출·취합 현황 · 기한 계산", "대상 명단과 받은 파일로 제출·미제출을 자동 표시하고 독촉 문구까지. 공휴일을 뺀 근무일로 기한을 거꾸로 셉니다."],
-    ["🚗", "여비정산 · QR 만들기", "여비정산 · 출장문서 생성기를 한 화면에서 열고, 설문·안내 링크를 QR로 만듭니다."],
+    ["🚗", "여비정산 · QR · 짧은 주소", "여비정산 · 출장문서 생성기를 한 화면에서 열고, 긴 설문·안내 링크를 짧은 주소와 QR로 만듭니다."],
     ["🔒", "내 PC에만 저장", "모든 자료는 지금 쓰는 브라우저에만 저장됩니다. 회원가입도 서버도 없습니다."]
   ];
   function showLanding(onStart) {
@@ -10527,7 +10528,7 @@ function out(o) {
     report: { label: "업무 보고", icon: "🧾", group: "업무", render: renderReport, sticky: true },
     gongmun: { label: "공문 작업실", icon: "📄", group: "문서", render: renderGongmun, sticky: true },
     files: { label: "파일 도구", icon: "🧰", group: "문서", render: renderFileTools, sticky: true },
-    qr: { label: "QR 만들기", icon: "🔳", group: "문서", render: renderQR, sticky: true },
+    qr: { label: "QR · 짧은 주소", icon: "🔳", group: "문서", render: renderQR, sticky: true },
     yeobi: { label: "여비정산", icon: "🚗", group: "문서", render: renderYeobi, sticky: true },
     snippet: { label: "자주 쓰는 문구", icon: "📌", group: "자료", render: renderSnippets },
     contact: { label: "연락처", icon: "👥", group: "자료", render: renderContacts },
