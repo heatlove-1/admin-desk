@@ -4,6 +4,7 @@
 · 한글 용량 줄이기(HWPX 안 사진을 단계적으로 줄여 목표 용량 안으로, HWP는 한글로 HWPX로 바꾼 뒤)
 · PDF로 바꾸기(한글 파일은 내 PC의 한글로, 사진은 바로)
 · 한글 여러 개 하나로 합치기(한글), PDF·사진·한글 섞어서 PDF 하나로
+· PDF 암호 걸기·풀기, 붙임 목록 글 만들기
 결과는 원래 파일 옆에 저장합니다(쓸 수 없는 곳이면 '다운로드' 폴더).
 """
 import io
@@ -102,7 +103,98 @@ def actions_for(paths):
         acts.append(("pdf_shrink", "📉 PDF 용량 줄이기"))
         if len(es) == 1 and pdf_pages(paths[0]) >= 2:
             acts.append(("pdf_split", "✂️ PDF 쪽 나누기"))
+        if len(pdf) == len(es):
+            acts.append(("pdf_lock", "🔒 PDF 암호 걸기"))
+    acts.append(("attach", "🧾 붙임 목록 복사"))
     return acts
+
+
+# ---------------------------------------------------------------- 붙임 목록
+def doc_name(p):
+    """파일 이름 → 문서 이름: 확장자·앞 번호·'붙임1_'·끝의 (1)·최종 따위를 뗍니다(AD 화면의 attachName 과 같은 규칙)."""
+    base = os.path.splitext(os.path.basename(p))[0]
+    s = re.sub(r"^(?:붙임|첨부|별첨)(?:\s*\d+\s*[._)\-:]?\s*|\s*[._)\-:]\s*|\s+)", "", base.strip())
+    s = re.sub(r"^\(?\d{1,2}\)?[._)\-]\s*|^0\d\s+", "", s)
+    s = re.sub(r"\s+", " ", s.replace("_", " ")).strip()
+    s = re.sub(r"\s*\(\d+\)$", "", s)
+    s = re.sub(r"[\s\-]*\(?(?:최종본?|수정본|진짜최종|final)\)?\d*$", "", s, flags=re.I).strip()
+    return s or base
+
+
+def attach_text(paths):
+    """공문 끝에 붙이는 붙임 글. 하나면 '붙임  ○○ 1부.  끝.', 여럿이면 번호를 매깁니다."""
+    names = [doc_name(p) for p in sorted(paths, key=natural_key)]
+    if not names:
+        return ""
+    if len(names) == 1:
+        return "붙임  %s 1부.  끝." % names[0]
+    lines = [("붙임  " if i == 1 else "      ") + "%d. %s 1부." % (i, n) for i, n in enumerate(names, 1)]
+    lines[-1] += "  끝."
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------- PDF 암호
+def pdf_is_locked(src):
+    try:
+        return bool(PdfReader(src).is_encrypted)
+    except Exception:
+        return False
+
+
+def _pdf_copy(reader):
+    try:
+        return PdfWriter(clone_from=reader)
+    except TypeError:                      # 아주 예전 pypdf
+        w = PdfWriter()
+        w.append(reader)
+        return w
+
+
+def pdf_lock(src, dst, password):
+    """PDF에 여는 암호를 겁니다(AES-256). 암호 꾸러미가 없는 PC면 옛 방식(RC4-128)으로 걸고 True 를 돌려줍니다."""
+    if PdfWriter is None:
+        raise ToolError("PDF 도구가 없어요.")
+    if not password:
+        raise ToolError("암호를 넣어 주세요.")
+    try:
+        r = PdfReader(src)
+    except Exception:
+        raise ToolError("PDF를 열지 못했어요.")
+    if r.is_encrypted:
+        raise ToolError("이미 암호가 걸려 있어요.")
+    last = None
+    for algo in ("AES-256", "RC4-128"):
+        try:
+            w = _pdf_copy(r)
+            w.encrypt(user_password=password, owner_password=None, algorithm=algo)
+            with open(dst, "wb") as f:
+                w.write(f)
+            return algo != "AES-256"
+        except Exception as e:             # AES 는 cryptography 꾸러미가 있어야 함 → 없으면 RC4 로
+            last = e
+    raise ToolError("암호를 걸지 못했어요. (%s)" % (str(last)[:80] or last.__class__.__name__))
+
+
+def pdf_unlock(src, dst, password):
+    """암호를 아는 PDF의 암호를 없앤 사본을 만듭니다."""
+    if PdfWriter is None:
+        raise ToolError("PDF 도구가 없어요.")
+    try:
+        r = PdfReader(src)
+    except Exception:
+        raise ToolError("PDF를 열지 못했어요.")
+    if not r.is_encrypted:
+        raise ToolError("암호가 걸려 있지 않은 PDF예요.")
+    try:
+        ok = r.decrypt(password or "")
+    except Exception as e:
+        raise ToolError("이 PDF의 암호 방식은 풀지 못해요. (%s)" % (str(e)[:60] or e.__class__.__name__))
+    if not ok:
+        raise ToolError("암호가 맞지 않아요.")
+    w = _pdf_copy(r)
+    with open(dst, "wb") as f:
+        w.write(f)
+    return False
 
 
 # ---------------------------------------------------------------- 한글(HWPX) 줄이기
@@ -349,7 +441,7 @@ def image_pdf(paths, dst):
 
 
 # ---------------------------------------------------------------- 실행
-def run(action, paths, hangul, target_mb=10, progress=None):
+def run(action, paths, hangul, target_mb=10, progress=None, password=None):
     """작업을 하고 [(결과 경로, 설명)] 을 돌려줍니다. hangul: {'convert': f(src,to)->임시경로, 'merge': f(paths,to)->임시경로}"""
     paths = sorted(paths, key=natural_key)
     target = int(float(target_mb or 10) * 1024 * 1024)
@@ -454,6 +546,20 @@ def run(action, paths, hangul, target_mb=10, progress=None):
                 continue
             dst = place(tmp, out_path(p, "_압축", ".pdf"))
             out.append((dst, "%s → %s%s" % (human(before), human(after), "" if ok else " (목표 %sMB엔 못 미쳐요)" % target_mb)))
+        return out
+
+    if action == "pdf_lock":
+        # 걸지 못한 파일은 (원래 경로, 까닭) 으로 돌려줍니다 — 암호는 어디에도 적지 않습니다.
+        for i, p in enumerate([p for p in paths if ext(p) in PDF], 1):
+            say("(%d) %s" % (i, os.path.basename(p)[:24]))
+            tmp = tempfile.mktemp(suffix=".pdf")
+            try:
+                weak = pdf_lock(p, tmp, password)
+            except ToolError as e:
+                out.append((p, str(e)))
+                continue
+            dst = place(tmp, out_path(p, "_암호", ".pdf"))
+            out.append((dst, "암호를 걸었어요" + (" (옛 방식)" if weak else "")))
         return out
 
     if action == "pdf_split":

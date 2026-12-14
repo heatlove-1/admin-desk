@@ -1,5 +1,0 @@
-pywin32
-pillow
-windnd
-pypdf
-cryptography

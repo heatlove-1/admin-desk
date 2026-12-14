@@ -347,7 +347,7 @@
         sub: "Admin Desk",
         tagline: "교육행정 업무 데스크 · 행정직·관리직용",
         version: "1.3.1",
-        build: "1210.1600",
+        build: "1214.0908",
         // 묶을 때 날짜·시각이 들어갑니다(새 버전이 적용됐는지 확인용)
         credit: "Made by SmartVibe",
         maker: "SmartVibe",
@@ -7227,14 +7227,75 @@ function out(o) {
     }));
     return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + s + " " + (s + capH) + '" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#fff"/><path d="' + d + '" fill="' + color + '"/>' + (caption ? '<text x="' + s / 2 + '" y="' + (s + capH * 0.5) + '" font-family="Malgun Gothic, sans-serif" font-weight="700" font-size="' + capH * 0.5 + '" text-anchor="middle" dominant-baseline="middle">' + esc(caption) + "</text>" : "") + "</svg>";
   }
+  // ---- 짧은 주소: is.gd / v.gd 무료 단축 (가입·키 없음, JSONP) ----
+  var SHORT_CACHE = "ad_short_cache";
+  var shortCache = () => {
+    try {
+      return JSON.parse(localStorage.getItem(SHORT_CACHE) || "{}");
+    } catch (e) {
+      return {};
+    }
+  };
+  function jsonpShort(url, ms = 12e3) {
+    return new Promise((res, rej) => {
+      const cb = "__adShort" + Date.now() + Math.floor(Math.random() * 1e4);
+      const s = document.createElement("script");
+      const done = () => {
+        clearTimeout(t2);
+        try {
+          delete window[cb];
+        } catch (e) {
+        }
+        s.remove();
+      };
+      const t2 = setTimeout(() => {
+        done();
+        rej(new Error("단축 사이트가 응답하지 않아요"));
+      }, ms);
+      window[cb] = (d) => {
+        done();
+        res(d);
+      };
+      s.onerror = () => {
+        done();
+        rej(new Error("단축 사이트에 연결하지 못했어요(학교·기관 망에서 막혔을 수 있어요)"));
+      };
+      s.src = url + "&callback=" + cb;
+      document.head.appendChild(s);
+    });
+  }
+  async function makeShort(long, { svc = "is.gd", alias = "" } = {}) {
+    const key = svc + "|" + alias + "|" + long;
+    const c = shortCache();
+    if (c[key]) return c[key];
+    const r = await jsonpShort("https://" + svc + "/create.php?format=json&url=" + encodeURIComponent(long) + (alias ? "&shorturl=" + encodeURIComponent(alias) : ""));
+    if (!r || !r.shorturl) {
+      const m = { 1: "주소가 올바르지 않거나 단축이 막힌 사이트예요.", 2: "그 이름은 이미 쓰였거나 쓸 수 없어요(영문·숫자·_ 5~30자).", 3: "잠시 너무 많이 만들었어요. 1분 뒤 다시 해 주세요.", 4: "단축 사이트가 점검 중이에요." };
+      throw new Error(m[r && r.errorcode] || (r && r.errormessage) || "짧은 주소를 만들지 못했어요.");
+    }
+    c[key] = r.shorturl;
+    const keys = Object.keys(c);
+    if (keys.length > 200) delete c[keys[0]];
+    try {
+      localStorage.setItem(SHORT_CACHE, JSON.stringify(c));
+    } catch (e) {
+    }
+    return r.shorturl;
+  }
   function renderQR(el) {
     el.innerHTML = "";
     const hist = loadHist();
-    const page = h(`<div class="page qrtool"><div class="page-head"><h2>🔳 QR 만들기</h2><p class="muted">설문·신청서 링크, 안내 주소, 짧은 글을 QR로 만들어 공문·안내문·포스터에 붙입니다. 만든 QR은 이 PC 안에서만 만들어지고 어디에도 보내지 않습니다.</p></div>
+    const page = h(`<div class="page qrtool"><div class="page-head"><h2>🔳 QR 만들기</h2><p class="muted">설문·신청서 링크, 안내 주소, 짧은 글을 QR로 만들어 공문·안내문·포스터에 붙입니다. 만든 QR은 이 PC 안에서만 만들어집니다. 주소가 너무 길면 ✂ 짧은 주소로 바꾼 뒤 QR을 만들면 더 잘 읽혀요(이때만 주소가 단축 사이트로 전송됩니다).</p></div>
     <div class="qr-grid">
       <div class="card">
         <label class="lbl">주소 또는 글</label>
         <textarea class="inp" rows="3" data-t placeholder="예: https://forms.gle/…  (구글 설문, 네이버 폼, 홈페이지 주소 등)"></textarea>
+        <div class="short-box">
+          <div class="row gap wrap"><button class="btn sm" data-short>✂ 짧은 주소로 바꾸기</button>
+            <select class="inp sm" data-svc title="v.gd는 열기 전에 원래 주소를 한 번 보여 줘서 학생용으로 더 안전해요"><option value="is.gd">is.gd · 바로 열림</option><option value="v.gd">v.gd · 미리보기 뒤 열림</option></select>
+            <input class="inp sm" data-alias placeholder="이름 (선택, 예: busan_survey)" maxlength="30" style="max-width:210px"></div>
+          <div class="small" data-short-out hidden></div>
+        </div>
         <label class="lbl">QR 아래 글 <small class="muted">(비우면 넣지 않음)</small></label>
         <input class="inp" data-c placeholder="예: 만족도 조사 참여하기">
         <div class="two"><div><label class="lbl">크기</label><select class="inp" data-s><option value="300">작게 (300px)</option><option value="600" selected>보통 (600px · 한글 문서용)</option><option value="1200">크게 (1200px · 포스터·인쇄용)</option></select></div>
@@ -7250,6 +7311,50 @@ function out(o) {
     const T2 = $("[data-t]", page), C = $("[data-c]", page), S = $("[data-s]", page), COL = $("[data-col]", page);
     const prev = $("[data-prev]", page), info = $("[data-info]", page);
     let cv = null;
+    let origLong = "";
+    const SO = $("[data-short-out]", page);
+    const showShort = (short, long) => {
+      SO.hidden = false;
+      SO.innerHTML = '<span class="short-ok">✅ <b></b></span> <button class="btn sm" data-sc>복사</button> <button class="btn sm ghost" data-so>열어 보기</button> <button class="btn sm ghost" data-sb>원래 주소로 되돌리기</button><div class="muted short-long"></div>';
+      $("b", SO).textContent = short;
+      $(".short-long", SO).textContent = "원래 주소: " + long;
+      $("[data-sc]", SO).onclick = async () => {
+        await copyText(short);
+        toast("짧은 주소를 복사했어요.");
+      };
+      $("[data-so]", SO).onclick = () => window.open(short, "_blank", "noopener");
+      $("[data-sb]", SO).onclick = () => {
+        T2.value = long;
+        origLong = "";
+        SO.hidden = true;
+        draw();
+      };
+    };
+    $("[data-short]", page).onclick = async (e) => {
+      let long = T2.value.trim();
+      if (/^(is|v)\.gd\//i.test(long.replace(/^https?:\/\//, "")) && origLong) long = origLong;
+      if (!/^https?:\/\/\S+$/i.test(long)) return toast("http로 시작하는 주소를 먼저 넣어 주세요.");
+      const alias = $("[data-alias]", page).value.trim();
+      if (alias && !/^[A-Za-z0-9_]{5,30}$/.test(alias)) return toast("이름은 영문·숫자·_ 로 5~30자예요.");
+      const btn = e.target;
+      btn.disabled = true;
+      btn.textContent = "✂ 만드는 중…";
+      try {
+        const short = await makeShort(long, { svc: $("[data-svc]", page).value, alias });
+        origLong = long;
+        T2.value = short;
+        draw();
+        showShort(short, long);
+      } catch (er) {
+        SO.hidden = false;
+        SO.innerHTML = '<span class="short-err">⚠ </span><div class="muted"></div>';
+        $(".short-err", SO).append(er.message);
+        $(".muted", SO).innerHTML = '원래 주소를 복사해 두었어요. 다른 망(휴대폰 핫스팟 등)에서 다시 해 보거나, <a href="https://is.gd" target="_blank" rel="noopener">is.gd 사이트</a>에서 직접 만든 뒤 위 칸에 붙여 넣으세요.';
+        await copyText(long).catch(() => {});
+      }
+      btn.disabled = false;
+      btn.textContent = "✂ 짧은 주소로 바꾸기";
+    };
     const draw = () => {
       const t2 = T2.value.trim();
       if (!t2) {
@@ -7277,7 +7382,7 @@ function out(o) {
       const t2 = T2.value.trim();
       if (!t2) return;
       const l = loadHist().filter((x) => x.t !== t2);
-      l.unshift({ t: t2, c: C.value.trim() });
+      l.unshift({ t: t2, c: C.value.trim(), o: origLong && origLong !== t2 ? origLong : "" });
       saveHist(l);
       drawHist();
     };
@@ -7326,10 +7431,14 @@ function out(o) {
       l.forEach((x) => {
         const it = h('<button class="qr-h"><span></span><small></small></button>');
         $("span", it).textContent = x.c || "(아래 글 없음)";
-        $("small", it).textContent = x.t;
+        $("small", it).textContent = x.t + (x.o ? "  ←  " + x.o : "");
+        it.title = x.o ? "원래 주소: " + x.o : x.t;
         it.onclick = () => {
           T2.value = x.t;
           C.value = x.c || "";
+          origLong = x.o || "";
+          if (x.o) showShort(x.t, x.o);
+          else SO.hidden = true;
           draw();
           window.scrollTo(0, 0);
         };
@@ -10495,11 +10604,13 @@ function out(o) {
     <a class="made" href="${APP.instaUrl}" target="_blank" rel="noopener">${APP.credit}</a>
     <span class="grow"></span><span class="clock" data-clock></span>
     <button class="btn sm sync-btn" data-sync title="폰·PC 동기화" hidden>☁</button>
+    <a class="btn sm portal-btn" data-portal href="https://pen.eduptl.kr/bpm_lgn_lg00_001.do" target="_blank" rel="noopener" title="부산 교육행정 업무포털 로그인 화면을 새 탭으로 엽니다">🏛 <span>업무포털</span></a>
     <button class="btn sm search-btn" data-search title="통합 검색 (Ctrl+K)">🔍 <span>검색</span><kbd>Ctrl K</kbd></button>
     <button class="btn sm" data-quick title="붙여넣어 등록 (Alt+N)">＋ 빠른 등록</button>
     <button class="btn sm" data-popav title="브라우저를 내려도 바탕화면 맨 위에 비서가 떠 있어요"></button>
     <button class="btn sm" data-av title="화면 비서 켜기/끄기"></button>`;
     $("[data-menu]", hd).onclick = () => document.body.classList.toggle("nav-open");
+    if (state.settings.portalUrl) $("[data-portal]", hd).href = state.settings.portalUrl;
     const av = $("[data-av]", hd);
     const drawAv = () => {
       av.textContent = state.settings.avatarOn ? "🙋 비서 끄기" : "🙋 비서 켜기";

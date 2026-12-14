@@ -876,3 +876,16 @@ label.tw { cursor: pointer }
 .helper-card .helper-help { margin-top: 8px }
 .helper-card .helper-help p { margin: 6px 0 0 }
 @media (max-width: 820px) { .tidy-sum { flex-basis: 100%; white-space: normal } }
+
+/* ---- 짧은 주소 ---- */
+.short-box { margin: 6px 0 4px }
+.short-box [data-short-out] { margin-top: 8px; padding: 8px 10px; border-radius: 10px; background: color-mix(in srgb, var(--accent) 7%, var(--card)); }
+.short-ok b { font-size: 1.05em; user-select: all }
+.short-long { margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.short-err { color: var(--danger, #dc2626); font-weight: 600 }
+.short-box > .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap }
+.short-box > .row > .inp.sm { width: auto; flex: 0 1 auto; margin: 0 }
+
+/* ---- 업무포털 바로가기 ---- */
+.portal-btn { text-decoration: none; color: inherit; display: inline-flex; align-items: center; gap: 4px }
+@media (max-width: 760px) { .portal-btn span { display: none } }

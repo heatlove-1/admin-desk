@@ -30,7 +30,7 @@ import urllib.parse
 import uuid
 from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 
-VERSION = "2.9"
+VERSION = "3.0"
 PORT = 8765
 ALLOWED_ORIGINS = [
     "https://heatlove-1.github.io",
@@ -54,6 +54,10 @@ try:
     import desk_tidy      # 폴더 정리
 except Exception:
     desk_tidy = None
+try:
+    import desk_tools     # PDF 암호 걸기·풀기
+except Exception:
+    desk_tools = None
 
 
 def log(msg):
@@ -397,7 +401,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Vary", "Origin")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Filename")
-        self.send_header("Access-Control-Expose-Headers", "X-Filename")
+        self.send_header("Access-Control-Expose-Headers", "X-Filename, X-Weak")
         self.send_header("Access-Control-Allow-Private-Network", "true")
         self.send_header("Access-Control-Max-Age", "600")
 
@@ -410,7 +414,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _file(self, path):
+    def _file(self, path, extra=None):
         name = os.path.basename(path)
         with open(path, "rb") as f:
             data = f.read()
@@ -418,6 +422,8 @@ class Handler(BaseHTTPRequestHandler):
         self._cors()
         self.send_header("Content-Type", "application/octet-stream")
         self.send_header("X-Filename", urllib.parse.quote(name))
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
@@ -524,6 +530,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"ok": True, "version": VERSION, "pywin32": ok, "os": os.name,
                              "autostart": autostart_get() if os.name == "nt" else False, "exe": FROZEN,
                              "tidy": bool(desk_tidy),
+                             "pdflock": bool(desk_tools and desk_tools.PdfWriter),
                              "avatar": BRIDGE.status() if BRIDGE else None})
             return
         if self.path.startswith("/tidy/list"):
@@ -663,6 +670,22 @@ class Handler(BaseHTTPRequestHandler):
             if self.path.startswith("/text"):
                 src = UPLOADS[data["id"]][0]
                 self._json(200, {"text": hwp_call(do_text, src)})
+                return
+            if self.path.startswith("/pdflock"):         # PDF 암호 걸기·풀기 — 암호는 기록하지 않습니다
+                if not desk_tools or desk_tools.PdfWriter is None:
+                    self._json(400, {"error": "이 도우미에는 PDF 도구가 없습니다"})
+                    return
+                src = UPLOADS[data["id"]][0]
+                unlock = data.get("mode") == "unlock"
+                base = os.path.splitext(UPLOADS_NAME(src))[0]
+                dst = os.path.join(os.path.dirname(src), base + ("_암호해제" if unlock else "_암호") + ".pdf")
+                try:
+                    weak = (desk_tools.pdf_unlock if unlock else desk_tools.pdf_lock)(src, dst, str(data.get("pw") or ""))
+                except desk_tools.ToolError as e:
+                    self._json(400, {"error": str(e)})
+                    return
+                log("PDF 암호 %s: %s" % ("풀기" if unlock else "걸기", UPLOADS_NAME(src)))
+                self._file(dst, {"X-Weak": "1"} if weak else None)
                 return
             self._json(404, {"error": "없는 주소"})
         except KeyError:

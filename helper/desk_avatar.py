@@ -281,6 +281,13 @@ def open_url(url, prefer="chrome"):
         pass
 
 
+def make_password(n=10):
+    """PDF 암호용: 헷갈리는 글자(0·O·1·l·I)를 뺀 영문·숫자."""
+    import secrets
+    abc = "ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789"
+    return "".join(secrets.choice(abc) for _ in range(n))
+
+
 def open_folder(path):
     """탐색기에서 파일이 있는 폴더를 열고 그 파일을 골라 둡니다."""
     try:
@@ -741,6 +748,8 @@ class Avatar:
                         self.card("busy", self.busy + "…", [(job[1], "")], sec=900, expr="note")
                 elif kind == "result":
                     self.show_result(job[1])
+                elif kind == "lock_result":
+                    self.show_lock(job[1], job[2], job[3])
                 elif kind == "edufine":
                     self.edufine_alert(job[1])
                 elif kind == "tidy_pick":            # AD 화면의 [다른 폴더 고르기]: 폴더 고르기 창을 띄워 답을 돌려줌
@@ -1170,7 +1179,7 @@ class Avatar:
             self.card("fail", "되돌리지 못했어요", note=str(e)[:160], sec=8, expr="sorry")
 
     def send_to_web(self, paths):
-        """AD 화면이 필요한 일(공문 작업실·메모·이름 정리 등)은 AD로 넘깁니다."""
+        """AD 화면이 필요한 일(엑셀 취합·개인정보 점검·사진대지·공문 작업실·메모·이름 정리 등)은 AD로 넘깁니다."""
         self.hide_bubble()
         items = [{"id": self.b.add_file(p), "name": os.path.basename(p), "size": os.path.getsize(p)} for p in paths]
         self.b.push({"type": "files", "files": items})
@@ -1204,10 +1213,13 @@ class Avatar:
         tk = self.tk
         th = self.theme()
         tmb = self.st.get("compressMB") or 10
-        icons = {"compress": "🗜", "pdf": "📕", "merge_hwp": "🧩", "merge_pdf": "📚", "pdf_shrink": "📉", "pdf_split": "✂️"}
-        names = {"compress": "용량 줄이기", "pdf": "PDF로", "merge_hwp": "한글 합치기", "merge_pdf": "PDF 합치기", "pdf_shrink": "PDF 줄이기", "pdf_split": "PDF 나누기"}
-        items = [(icons.get(k, "•"), names.get(k, lab), ("%sMB 이하" % tmb) if k in ("compress", "pdf_shrink") else ("한 쪽씩" if k == "pdf_split" else ""), (lambda k=k: self.start_job(k, paths))) for k, lab in acts]
-        items.append(("🖥", "AD 열기", "", lambda: self.send_to_web(paths)))
+        icons = {"compress": "🗜", "pdf": "📕", "merge_hwp": "🧩", "merge_pdf": "📚", "pdf_shrink": "📉", "pdf_split": "✂️",
+                 "pdf_lock": "🔒", "attach": "🧾"}
+        names = {"compress": "용량 줄이기", "pdf": "PDF로", "merge_hwp": "한글 합치기", "merge_pdf": "PDF 합치기", "pdf_shrink": "PDF 줄이기", "pdf_split": "PDF 나누기",
+                 "pdf_lock": "암호 걸기", "attach": "붙임 복사"}
+        subs = {"compress": "%sMB 이하" % tmb, "pdf_shrink": "%sMB 이하" % tmb, "pdf_split": "한 쪽씩", "pdf_lock": "암호 자동", "attach": "공문 붙임 글"}
+        items = [(icons.get(k, "•"), names.get(k, lab), subs.get(k, ""), (lambda k=k: self.start_job(k, paths))) for k, lab in acts]
+        items.append(("🖥", "AD 열기", "취합·점검 등", lambda: self.send_to_web(paths)))
         n = len(items)
         # 무지개 모양: 비서 얼굴을 가운데 두고 단추를 펼침. 화면 가장자리면 반대쪽으로 부채처럼.
         D = self.px(78 if n <= 4 else 70)
@@ -1363,7 +1375,7 @@ class Avatar:
                 if key == "compress":
                     label += " (%sMB 이하)" % tmb
                 self._btn(f, label, lambda k=key: self.start_job(k, paths), th, color=th["accent"]).pack(fill="x", pady=self.px(2))
-            self._btn(f, "🖥 AD에서 다른 작업 (공문·메모·이름 정리)", lambda: self.send_to_web(paths), th).pack(fill="x", pady=(self.px(6), self.px(2)))
+            self._btn(f, "🖥 AD에서 다른 작업 (취합·개인정보 점검·사진대지 등)", lambda: self.send_to_web(paths), th).pack(fill="x", pady=(self.px(6), self.px(2)))
             self._btn(f, "닫기", self.hide_bubble, th, ghost=True).pack(anchor="e", pady=(self.px(4), 0))
             tk.Label(f, text="결과는 원래 파일 옆에 저장해요", bg=th["card"], fg=th["sub"], font=(FONT, 9)).pack(anchor="w")
         win, w, h = self.rounded(build, th["card"], th["border"], radius=14, tail="down")
@@ -1372,17 +1384,64 @@ class Avatar:
         win.bind("<Escape>", lambda e: self.hide_bubble())
         self.set_expr("ok", 3)
 
+    def copy_clip(self, text):
+        """글을 클립보드에 넣습니다(비서가 켜져 있는 동안 붙여 넣을 수 있어요)."""
+        try:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(text)
+            self.root.update_idletasks()
+            return True
+        except Exception as e:
+            _log("복사 실패: %s" % e.__class__.__name__)
+            return False
+
+    def attach_copy(self, paths):
+        """놓은 파일 이름으로 공문 붙임 글을 만들어 바로 복사합니다."""
+        self.hide_bubble()
+        text = desk_tools.attach_text(paths)
+        if not text:
+            self.card("fail", "붙임 목록을 만들지 못했어요", sec=4, expr="think")
+            return
+        ok = self.copy_clip(text)
+        lines = [l.strip() for l in text.split("\n")]
+        rows = [(l if len(l) <= 30 else l[:29] + "…", "") for l in lines[:4]]
+        note = ("외 %d줄 · " % (len(lines) - 4) if len(lines) > 4 else "") + ("공문 끝에 붙여 넣으세요 (Ctrl+V)" if ok else "복사하지 못했어요. AD 화면의 [붙임 목록 만들기]를 써 주세요.")
+        self.card("ok" if ok else "fail", "붙임 목록을 복사했어요" if ok else "붙임 목록", rows, note, sec=12, expr="ok" if ok else "think")
+
+    def show_lock(self, outs, pw, srcs):
+        """PDF 암호 걸기 결과: 암호를 한 번 보여 주고 복사해 둡니다(저장하지 않음)."""
+        self.busy = None
+        done = [(p, info) for p, info in outs if p not in srcs]
+        if not done:
+            self.card("fail", "암호를 걸지 못했어요", [(os.path.basename(p), info) for p, info in outs[:3]], sec=8, expr="think")
+            return
+        ok = self.copy_clip(pw)
+        rows = [("암호  " + pw, "복사해 뒀어요 — 메신저·메모에 바로 붙여 두세요" if ok else "받아 적어 두세요")]
+        rows += [(os.path.basename(p), info) for p, info in done[:2]]
+        skipped = len(outs) - len(done)
+        note = ("외 %d개 더 걸었어요. " % (len(done) - 2) if len(done) > 2 else "") + ("%d개는 걸지 못했어요. " % skipped if skipped else "")
+        note += "암호는 파일과 다른 길로 알려 주세요. 비서는 암호를 저장하지 않아요."
+        first = done[0][0]
+        self.card("ok", "암호를 걸었어요", rows, note, "📂  폴더 열기", lambda: open_folder(first), 90, "ok")
+
     def start_job(self, key, paths):
+        if key == "attach":
+            self.attach_copy(paths)
+            return
         names = {"compress": "용량 줄이는 중", "pdf": "PDF 만드는 중", "merge_hwp": "한글 합치는 중", "merge_pdf": "PDF 합치는 중",
-                 "pdf_shrink": "PDF 줄이는 중", "pdf_split": "PDF 나누는 중"}
+                 "pdf_shrink": "PDF 줄이는 중", "pdf_split": "PDF 나누는 중", "pdf_lock": "암호 거는 중"}
         self.busy = names.get(key, "처리 중")
         self._prog_at = 0
         self.card("busy", self.busy + "…", note="파일 %d개 · 잠시만 기다려 주세요" % len(paths), sec=900, expr="note")
         tmb = self.st.get("compressMB") or 10
+        pw = make_password() if key == "pdf_lock" else None
 
         def work():
             try:
-                outs = desk_tools.run(key, paths, self.b.hangul, target_mb=tmb, progress=lambda m: self.b.ui.put(("progress", m)))
+                outs = desk_tools.run(key, paths, self.b.hangul, target_mb=tmb, progress=lambda m: self.b.ui.put(("progress", m)), password=pw)
+                if key == "pdf_lock":
+                    self.b.ui.put(("lock_result", outs, pw, list(paths)))
+                    return
                 self.b.ui.put(("result", outs))
             except Exception as e:
                 msg = str(e) or e.__class__.__name__
@@ -1742,6 +1801,8 @@ def selftest():
     a.hide_bubble()
     a.hover_brief()
     a.show_result([(png, "시험")])
+    a.attach_copy([png, os.path.join(os.path.dirname(png), "붙임2_계획서(최종).hwp")])
+    a.show_lock([(png, "암호를 걸었어요")], make_password(), [])
     a.card("busy", "PDF 나누는 중…", [("(3/10) 시험.pdf", "")], sec=1)
     a.card("fail", "처리하지 못했어요", [("오류 내용", "")], sec=1)
     br.set_edufine({"snap": {"counts": {"approval": 3, "urgent": 1, "progress": 3, "outbox": 0, "mail": 2}, "stale": False}})
