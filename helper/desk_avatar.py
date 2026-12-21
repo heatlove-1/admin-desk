@@ -1798,7 +1798,7 @@ class Avatar:
         b = briefing(self.st)
         card, fg, sub, bd = th["card"], th["fg"], th["sub"], th["border"]
         soft = mix(card, fg, 0.05)
-        W = self.px(430)
+        W = self.px(520)      # 아래 바로 가기 버튼 줄이 다 들어가는 폭(목록과 폭을 맞춤)
         G = {"overdue": ("⚠", "기한 지남", th["danger"]), "today_sc": ("📅", "오늘 일정", "#2563eb"),
              "today_dl": ("⏰", "오늘 마감", "#e5484d"), "soon": ("⌛", "3일 안 마감", "#e8590c"), "tasks": ("☑", "할 일", th["ok"])}
 
@@ -1856,7 +1856,10 @@ class Avatar:
             cvs.pack(side="left", fill="both", expand=True)
             bar = tk.Canvas(mid, bg=card, highlightthickness=0, bd=0, width=sbw)
             lst = tk.Frame(cvs, bg=card)
-            cvs.create_window(0, 0, window=lst, anchor="nw", width=W - sbw - self.px(4))
+            lw_id = cvs.create_window(0, 0, window=lst, anchor="nw", width=W - sbw - self.px(4))
+            # 창이 아래 버튼 줄 때문에 더 넓어지면 목록도 그 폭을 꽉 채움(오른쪽이 비지 않게)
+            cvs.bind("<Configure>", lambda e: cvs.itemconfigure(lw_id, width=e.width))
+            lst.bind("<Configure>", lambda e: cvs.configure(scrollregion=(0, 0, 1, e.height)))
             self._scroll = (cvs, bar, lst, mid)
             f2 = f
             f = lst
@@ -2126,6 +2129,10 @@ def selftest():
     l, tp, rr, bt = a.area()
     assert a.panel.winfo_reqheight() <= (bt - tp), "패널이 화면보다 큼 %d > %d" % (a.panel.winfo_reqheight(), bt - tp)
     _safe_print("scroll list=%d view=%s bar=%s" % (lst.winfo_reqheight(), cvs["height"], bar.winfo_ismapped()))
+    a.panel.update()
+    _safe_print("width panel=%d list=%d" % (a.panel.winfo_width(), lst.winfo_width()))
+    assert lst.winfo_width() >= a.panel.winfo_width() - a.px(70), "목록이 창 폭을 못 채움"
+
     a.close_panel()
     # 새 기능: 아침 브리핑 · 미루기 · 한꺼번에 · 여비 · 알림 · 금요일 보고
     globals()["bring_ad"] = lambda *a_, **k_: None       # 시험 중에는 브라우저를 열지 않음
