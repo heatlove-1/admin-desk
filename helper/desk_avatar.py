@@ -213,6 +213,38 @@ def when_label(x, today=None):
     return p if p and p != "보통" else "—"
 
 
+INSIDE = ("교육청", "본청", "사무실", "과 회의실", "온라인", "원격", "줌", "zoom", "ZOOM", "화상", "웹엑스", "팀즈")
+
+
+def is_trip(x):
+    """장소가 사무실 밖이면 출장(여비)으로 봄."""
+    pl = (x.get("place") or "").strip()
+    return x.get("kind") == "schedule" and len(pl) >= 2 and not any(k in pl for k in INSIDE)
+
+
+def snooze_to(x, days=None, to=None, today=None):
+    """AD와 같은 규칙: 지난 일은 오늘부터, '내일'(1일)은 주말을 건너뜀."""
+    today = today or datetime.date.today()
+    if to:
+        return to
+    base = _d(x.get("date")) or today
+    nd = max(base, today) + datetime.timedelta(days=days or 1)
+    if days == 1:
+        while nd.weekday() >= 5:
+            nd += datetime.timedelta(days=1)
+    return nd.isoformat()
+
+
+def next_monday(today=None):
+    today = today or datetime.date.today()
+    return (today + datetime.timedelta(days=7 - today.weekday())).isoformat()
+
+
+def md_label(iso):
+    d = _d(iso)
+    return "%d. %d.(%s)" % (d.month, d.day, "월화수목금토일"[d.weekday()]) if d else iso
+
+
 def greet_text(st, b):
     hr = datetime.datetime.now().hour
     hi = "좋은 아침이에요" if hr < 11 else ("안녕하세요" if hr < 17 else "오늘도 수고 많으셨어요")
@@ -482,6 +514,8 @@ class Avatar:
         self.force_show = False
         self.busy = None
         self._prog_at = 0
+        self.mini = None
+        self.started = time.time()
 
         dpi_aware()
         r = self.root = tk.Tk()
@@ -518,6 +552,8 @@ class Avatar:
         r.after(900, self.tick)
         if bridge.first_run:
             r.after(1500, lambda: self.say("안녕하세요! 이제 제가 바탕화면에 있을게요 😊\n· 저를 누르면 오늘 할 일\n· 파일을 저한테 끌어 놓으면 변환·합치기\n· 컴퓨터를 켜면 저도 같이 켜져요\n(오른쪽 클릭: 숨기기·끄기)", 14, "wave"))
+        elif self.morning_due():
+            r.after(1800, self.morning_brief)          # 그날 처음 켜지면 오늘 할 일 창을 펼쳐서 인사
         else:
             r.after(1500, lambda: self.say(greet_text(self.st, briefing(self.st)), 8))
         r.after(5000, self.keep_top)
@@ -789,13 +825,91 @@ class Avatar:
                         if e != "normal":
                             self.set_expr(e, 3.5)
                 self.check_alarms()
+                if now - self.started > 6 and not self.drag and not getattr(self, "menu_win", None):
+                    if self.morning_due() and not self.panel:
+                        self.morning_brief()
+                    else:
+                        self.check_report()
         except Exception as e:
             _log("비서 tick 오류: %s" % e)
         self.root.after(900, self.tick)
 
+    # ---------- 아침 브리핑 · 금요일 보고 · 흔들기
+    def morning_due(self):
+        if self.prefs.get("morning") is False or not self.b.visible:
+            return False
+        n = datetime.datetime.now()
+        return n.hour >= 6 and self.prefs.get("briefDay") != n.date().isoformat() and bool(self.st.get("items") or self.st.get("savedAt"))
+
+    def morning_brief(self):
+        self.prefs["briefDay"] = datetime.date.today().isoformat()
+        _write_json(PREFS_FILE, self.prefs)
+        self.open_panel(greet=True)
+
+    def set_morning(self, on):
+        self.prefs["morning"] = bool(on)
+        _write_json(PREFS_FILE, self.prefs)
+        self.say("아침 브리핑을 %s어요." % ("켰" if on else "껐"), 3)
+
+    def check_report(self):
+        """금요일 오후 3시 넘으면 이번 주 끝낸 일로 주간 보고를 권함(한 주 한 번)."""
+        n = datetime.datetime.now()
+        if n.weekday() != 4 or n.hour < 15 or self.panel or self.bubble:
+            return
+        wk = "%d-%02d" % n.isocalendar()[:2]
+        cnt = int(self.st.get("doneWeek") or 0)
+        if self.prefs.get("reportWeek") == wk or cnt < 1:
+            return
+        self.prefs["reportWeek"] = wk
+        _write_json(PREFS_FILE, self.prefs)
+        self.say("🧾 이번 주 끝낸 일이 %d건 모였어요.\n누르면 주간 업무 보고를 바로 만들어요." % cnt, 25, "note",
+                 on_click=lambda: self.go("report"))
+
+    def shake(self, k=0):
+        """알림 때 비서를 살짝 흔듦."""
+        try:
+            if k == 0:
+                self._shake_x = self.root.winfo_x()
+            x0, y = self._shake_x, self.root.winfo_y()
+            if k >= 10:
+                self.root.geometry("+%d+%d" % (x0, y))
+                return
+            self.root.geometry("+%d+%d" % (x0 + (self.px(5) if k % 2 else -self.px(5)), y))
+            self.root.after(45, lambda: self.shake(k + 1))
+        except Exception:
+            pass
+
+    def ding(self):
+        try:
+            import winsound
+            winsound.MessageBeep(getattr(winsound, "MB_ICONASTERISK", 0x40))
+        except Exception:
+            pass
+
     def check_alarms(self):
-        """오늘 일정 10분 전에 말풍선으로 알려 줍니다."""
+        """오늘 일정 10분 전, 오늘 마감 1시간 전·30분 전·마감 시각에 말풍선으로 알려 줍니다."""
         now = datetime.datetime.now()
+        for x in briefing(self.st)["today_dl"]:
+            tm = x.get("time") or ""
+            try:
+                hh, mm = [int(v) for v in tm[:5].split(":")]
+            except Exception:
+                continue
+            left = (now.replace(hour=hh, minute=mm, second=0, microsecond=0) - now).total_seconds() / 60
+            stage = 60 if 30 < left <= 60 else 30 if 0 < left <= 30 else 0 if -5 < left <= 0 else None
+            key = "%s@%s" % (x.get("id"), stage)
+            if stage is None or key in self.alarmed:
+                continue
+            # 늦게 켜졌으면 앞 단계는 건너뜀
+            for st_ in (60, 30, 0):
+                if st_ >= stage:
+                    self.alarmed.add("%s@%s" % (x.get("id"), st_))
+            head = "⏰ 마감 시간이에요!" if stage == 0 else "⏰ 마감 %d분 전" % round(left)
+            self.say("%s\n%s · %s까지%s" % (head, x.get("title", ""), tm, ("\n" + x["submit"]) if x.get("submit") else ""), 45, "alarm",
+                     on_click=lambda it=x: self.open_item(it))
+            self.shake()
+            self.ding()
+            return
         for x in briefing(self.st)["today_sc"]:
             tm = x.get("time") or ""
             if len(tm) < 4 or x.get("id") in self.alarmed:
@@ -808,7 +922,10 @@ class Avatar:
             left = (at - now).total_seconds() / 60
             if 0 <= left <= 10:
                 self.alarmed.add(x.get("id"))
-                self.say("⏰ %s %s\n%d분 뒤에 시작해요.%s" % (tm, x.get("title", ""), round(left), ("\n📍 " + x["place"]) if x.get("place") else ""), 30, "alarm")
+                self.say("⏰ %s %s\n%d분 뒤에 시작해요.%s" % (tm, x.get("title", ""), round(left), ("\n📍 " + x["place"]) if x.get("place") else ""), 30, "alarm",
+                         on_click=lambda it=x: self.open_item(it))
+                self.shake()
+                self.ding()
 
     # ---------- 말풍선
     def hide_bubble(self):
@@ -928,7 +1045,9 @@ class Avatar:
              ("📥", "복사한 글 붙여 넣어 등록", self.paste_clip, "#0d9488")] + tidy_items,
             [("👦" if self.char == "f" else "👧", "바이브로 바꾸기" if self.char == "f" else "비비로 바꾸기", self.switch_char, "#a855f7"),
              ("↘", "오른쪽 아래로 옮기기", self.reset_pos, "#64748b"),
-             ("🙈", "비서 숨기기", self.hide_me, "#64748b")]
+             ("🙈", "비서 숨기기", self.hide_me, "#64748b"),
+             ("☀" if self.prefs.get("morning") is not False else "○", "아침에 오늘 할 일 펼치기" + ("  (켜짐)" if self.prefs.get("morning") is not False else ""),
+              lambda: self.set_morning(self.prefs.get("morning") is False), "#f59f00" if self.prefs.get("morning") is not False else "#94a3b8")]
             + ([("✓" if auto else "○", "컴퓨터 켤 때 같이 켜기" + ("  (켜짐)" if auto else ""), lambda: self.set_autostart(not auto),
                  th["ok"] if auto else "#94a3b8")] if auto is not None else []),
             [("⏻", "도우미 끄기", self.quit_all, th["danger"])],
@@ -1040,6 +1159,98 @@ class Avatar:
         _write_json(STATE_FILE, self.st)
         self.set_expr("ok", 2)
         self.open_panel()
+
+    def snooze_item(self, x, days=None, to=None):
+        nd = snooze_to(x, days, to)
+        self.b.push({"type": "snooze", "id": x.get("id"), "days": days or 0, "to": to or ""})
+        x["date"] = nd
+        _write_json(STATE_FILE, self.st)
+        self.set_expr("ok", 2)
+        self.open_panel()
+        self.say("⏭ %s\n→ %s로 미뤘어요." % (x.get("title", ""), md_label(nd)), 3)
+
+    def snooze_menu(self, x, e):
+        self.mini_menu(e.x_root, e.y_root, [
+            ("내일 (다음 근무일)", lambda: self.snooze_item(x, 1)),
+            ("모레", lambda: self.snooze_item(x, 2)),
+            ("다음 주 월요일", lambda: self.snooze_item(x, to=next_monday())),
+            ("1주 뒤", lambda: self.snooze_item(x, 7)),
+            ("📅 날짜 골라서 (AD)", lambda: self.open_item(x)),
+        ], title="언제로 미룰까요?")
+
+    def bulk_menu(self, arr, e):
+        ids = [x.get("id") for x in arr]
+
+        def done_all():
+            self.b.push({"type": "doneMany", "ids": ids})
+            for x in arr:
+                x["done"] = True
+            _write_json(STATE_FILE, self.st)
+            self.set_expr("ok", 2)
+            self.open_panel()
+            self.say("✓ 기한 지난 %d건을 완료로 정리했어요." % len(ids), 3)
+
+        def later_all():
+            self.b.push({"type": "snoozeMany", "ids": ids, "days": 1})
+            for x in arr:
+                x["date"] = snooze_to(x, 1)
+            _write_json(STATE_FILE, self.st)
+            self.open_panel()
+            self.say("⏭ 기한 지난 %d건을 %s로 미뤘어요." % (len(ids), md_label(snooze_to({}, 1))), 3)
+        self.mini_menu(e.x_root, e.y_root, [("✓ 모두 완료 (%d건)" % len(ids), done_all), ("⏭ 모두 다음 근무일로", later_all)],
+                       title="기한 지난 일 한꺼번에")
+
+    def yeobi_item(self, x):
+        self.b.push({"type": "yeobi", "id": x.get("id")})
+        self.close_panel()
+        self.say("🚗 %s 출장을 여비정산에 채워서 열게요." % (x.get("place") or ""), 3, "note")
+        bring_ad(self.url(), self.st.get("browser") or "chrome")
+
+    def close_mini(self):
+        if self.mini:
+            try:
+                self.mini.destroy()
+            except Exception:
+                pass
+            self.mini = None
+
+    def mini_menu(self, xr, yr, opts, title=""):
+        """작은 선택 창: opts = [(글자, 함수)]"""
+        tk = self.tk
+        self.close_mini()
+        th = self.theme()
+        card, fg, sub = th["card"], th["fg"], th["sub"]
+
+        def build(f):
+            if title:
+                tk.Label(f, text=title, bg=card, fg=sub, font=(FONT, 10, "bold"), anchor="w").pack(fill="x", padx=self.px(6), pady=(0, self.px(3)))
+            for label, fn in opts:
+                lb = tk.Label(f, text=label, bg=card, fg=fg, font=(FONT, 11), anchor="w", padx=self.px(10), pady=self.px(4), cursor="hand2")
+                lb.pack(fill="x")
+                hov = mix(card, th["accent"], 0.12)
+                lb.bind("<Enter>", lambda e, l=lb, hv=hov: l.configure(bg=hv))
+                lb.bind("<Leave>", lambda e, l=lb: l.configure(bg=card))
+
+                def run(e=None, fn=fn):
+                    self.close_mini()
+                    try:
+                        fn()
+                    except Exception as ex:
+                        _log("메뉴 오류: %s" % ex)
+                lb.bind("<Button-1>", run)
+        win, w, h = self.rounded(build, card, th["border"], radius=12)
+        l, t, rr, b = self.area()
+        x = min(max(l + 4, xr - w + self.px(12)), rr - w - 4)
+        y = min(max(t + 4, yr + self.px(8)), b - h - 4)
+        win.geometry("+%d+%d" % (x, y))
+        self.mini = win
+        win.bind("<Escape>", lambda e: self.close_mini())
+        win.bind("<FocusOut>", lambda e: win.after(150, lambda: (self.mini is win) and self.close_mini()))
+        try:
+            win.focus_force()
+        except Exception:
+            pass
+        win.after(12000, lambda: (self.mini is win) and self.close_mini())
 
     def paste_text(self, text):
         text = (text or "").strip()
@@ -1578,9 +1789,10 @@ class Avatar:
         except Exception:
             return None
 
-    def open_panel(self):
+    def open_panel(self, greet=False):
         tk = self.tk
         old = self.panel
+        self.close_mini()
         self.hide_bubble()
         th = self.theme()
         b = briefing(self.st)
@@ -1606,6 +1818,10 @@ class Avatar:
             x.pack(side="right", anchor="n")
             x.bind("<Button-1>", lambda e: self.close_panel())
             tk.Frame(f, bg=bd, height=1, width=W).pack(fill="x", pady=(0, self.px(8)))
+            if greet:      # 아침 첫 인사
+                gb = tk.Label(f, text="☀ " + greet_text(self.st, b), bg=mix(card, th["accent"], 0.10), fg=fg, font=(FONT, 11),
+                              justify="left", anchor="w", wraplength=W - self.px(20), padx=self.px(10), pady=self.px(6))
+                gb.pack(fill="x", pady=(0, self.px(6)))
 
             # 요약 칩
             sm = tk.Frame(f, bg=card)
@@ -1616,8 +1832,21 @@ class Avatar:
                 hot = warn and n
                 bgc = mix(card, th["danger"], 0.12) if hot else (mix(card, th["accent"], 0.08) if n else soft)
                 col = th["danger"] if hot else (fg if n else sub)
-                tk.Label(sm, text="%s %s %d" % (icon, label, n), bg=bgc, fg=col, font=(FONT, 11, "bold" if n else "normal"),
-                         padx=self.px(7), pady=self.px(3)).pack(side="left", padx=(0, self.px(4)))
+                chip = tk.Label(sm, text="%s %s %d" % (icon, label, n), bg=bgc, fg=col, font=(FONT, 11, "bold" if n else "normal"),
+                                padx=self.px(7), pady=self.px(3))
+                chip.pack(side="left", padx=(0, self.px(4)))
+                if hot:          # 기한 지난 일: 눌러서 한꺼번에 완료/미루기
+                    chip.configure(cursor="hand2")
+                    chip.bind("<Button-1>", lambda e, arr=list(b["overdue"]): self.bulk_menu(arr, e))
+            ef = self.b.edufine_snap()
+            if ef and ef.get("counts") and not ef.get("stale") and ef["counts"].get("approval") is not None:
+                c = ef["counts"]
+                urg = c.get("urgent")
+                ec = EDU_RED if urg else EDU
+                chip = tk.Label(sm, text="📝 결재 %d%s" % (c.get("approval", 0), " · 긴급 %d" % urg if urg else ""), bg=mix(card, ec, 0.12), fg=ec,
+                                font=(FONT, 11, "bold"), padx=self.px(7), pady=self.px(3), cursor="hand2")
+                chip.pack(side="left", padx=(0, self.px(4)))
+                chip.bind("<Button-1>", lambda e: (self.close_panel(), self.go("home")))
 
             # 목록(그룹별 상자) — 길어지면 이 부분만 스크롤
             sbw = self.px(7)
@@ -1685,7 +1914,7 @@ class Avatar:
             # 바로 가기
             r1 = tk.Frame(f, bg=card)
             r1.pack(fill="x", pady=(self.px(10), 0))
-            for label, view in [("🖥 AD 열기", "home"), ("📄 공문", "gongmun"), ("🧰 파일", "files"), ("🚗 여비", "yeobi"), ("📅 달력", "schedule")]:
+            for label, view in [("🖥 AD 열기", "home"), ("📄 공문", "gongmun"), ("🧾 보고", "report"), ("🚗 여비", "yeobi"), ("📅 달력", "schedule")]:
                 self._btn(r1, label, lambda v=view: (self.close_panel(), self.go(v)), th).pack(side="left", padx=(0, self.px(4)))
             r2 = tk.Frame(f, bg=card)
             r2.pack(fill="x", pady=(self.px(5), 0))
@@ -1813,13 +2042,13 @@ class Avatar:
         badge.pack(side="left", anchor="n", pady=self.px(2))
         tx = tk.Frame(r, bg=card)
         tx.pack(side="left", fill="x", expand=True, padx=self.px(8))
-        t = tk.Label(tx, text=it.get("title") or "", bg=card, fg=fg, font=(FONT, 11, "bold"), anchor="w", justify="left",
-                     wraplength=W - self.px(130), cursor="hand2")
+        t = tk.Label(tx, text=(it.get("title") or "") + ("  🔁" if it.get("repeat") else ""), bg=card, fg=fg, font=(FONT, 11, "bold"), anchor="w", justify="left",
+                     wraplength=W - self.px(160), cursor="hand2")
         t.pack(fill="x")
-        meta = " · ".join([v for v in [it.get("time") if it.get("kind") != "schedule" else "", it.get("place") or ""] if v])
+        meta = " · ".join([v for v in [it.get("time") if it.get("kind") != "schedule" else "", it.get("place") or "", it.get("submit") or ""] if v])
         widgets = [r, tx, t]
         if meta:
-            m = tk.Label(tx, text=meta, bg=card, fg=sub, font=(FONT, 10), anchor="w")
+            m = tk.Label(tx, text=meta, bg=card, fg=sub, font=(FONT, 10), anchor="w", justify="left", wraplength=W - self.px(160))
             m.pack(fill="x")
             widgets.append(m)
         ck = tk.Label(r, text="✓", bg=card, fg=sub, font=(FONT, 12, "bold"), cursor="hand2",
@@ -1828,6 +2057,19 @@ class Avatar:
         ck.bind("<Button-1>", lambda e: self.done_item(it))
         ck.bind("<Enter>", lambda e: ck.configure(fg=th["ok"], highlightbackground=th["ok"]))
         ck.bind("<Leave>", lambda e: ck.configure(fg=sub, highlightbackground=th["border"]))
+
+        def side(txt, tip_color, fn):
+            bt = tk.Label(r, text=txt, bg=card, fg=sub, font=(FONT, 11), cursor="hand2",
+                          highlightbackground=th["border"], highlightthickness=1, padx=self.px(4))
+            bt.pack(side="right", anchor="n", pady=self.px(2), padx=(0, self.px(4)))
+            bt.bind("<Button-1>", fn)
+            bt.bind("<Enter>", lambda e: bt.configure(fg=tip_color, highlightbackground=tip_color))
+            bt.bind("<Leave>", lambda e: bt.configure(fg=sub, highlightbackground=th["border"]))
+            return bt
+        if it.get("kind") in ("deadline", "task"):
+            side("⏭", th["accent"], lambda e: self.snooze_menu(it, e))       # 미루기
+        if is_trip(it):
+            side("🚗", "#0d9488", lambda e: self.yeobi_item(it))             # 출장 → 여비
         for wdg in widgets:
             wdg.bind("<Button-1>", lambda e: self.open_item(it))
             wdg.bind("<Enter>", lambda e: [w.configure(bg=hov) for w in widgets])
@@ -1884,6 +2126,38 @@ def selftest():
     l, tp, rr, bt = a.area()
     assert a.panel.winfo_reqheight() <= (bt - tp), "패널이 화면보다 큼 %d > %d" % (a.panel.winfo_reqheight(), bt - tp)
     _safe_print("scroll list=%d view=%s bar=%s" % (lst.winfo_reqheight(), cvs["height"], bar.winfo_ismapped()))
+    a.close_panel()
+    # 새 기능: 아침 브리핑 · 미루기 · 한꺼번에 · 여비 · 알림 · 금요일 보고
+    globals()["bring_ad"] = lambda *a_, **k_: None       # 시험 중에는 브라우저를 열지 않음
+    nowm = datetime.datetime.now() + datetime.timedelta(minutes=40)
+    br.state["items"] = [
+        {"id": "x1", "kind": "deadline", "title": "강화훈련 계획서 제출", "date": t.isoformat(), "time": nowm.strftime("%H:%M"), "submit": "📮 업무관리시스템 · 👤 홍길동 장학사"},
+        {"id": "x2", "kind": "schedule", "title": "평가회", "date": t.isoformat(), "time": "23:59", "place": "부산광역시체육회관 2층 중회의실", "repeat": "매주"},
+        {"id": "x3", "kind": "deadline", "title": "지난 일", "date": (t - datetime.timedelta(days=3)).isoformat()},
+        {"id": "x4", "kind": "task", "title": "지난 업무", "date": (t - datetime.timedelta(days=1)).isoformat()}]
+    br.state["doneWeek"] = 5
+    a.st = br.state
+    a.prefs.pop("briefDay", None)
+    assert a.morning_due() in (True, False)
+    a.open_panel(greet=True)
+    a.panel.update_idletasks()
+
+    class Ev:
+        x_root, y_root = 300, 300
+    a.snooze_menu(br.state["items"][0], Ev())
+    assert a.mini is not None
+    a.close_mini()
+    a.bulk_menu([br.state["items"][2], br.state["items"][3]], Ev())
+    a.close_mini()
+    a.snooze_item(br.state["items"][2], 1)
+    assert br.state["items"][2]["date"] >= t.isoformat(), "미루기 날짜"
+    assert is_trip(br.state["items"][1]) and not is_trip({"kind": "schedule", "place": "교육청 3층"}), "출장 판별"
+    a.yeobi_item(br.state["items"][1])
+    a.check_alarms()
+    a.check_report()
+    cmds = [c["type"] for c in br.take()]
+    _safe_print("cmds", cmds)
+    assert "snooze" in cmds and "yeobi" in cmds, cmds
     a.close_panel()
     assert desk_tools is not None, "desk_tools 없음"
     if desk_tools.PdfWriter is None:

@@ -347,7 +347,7 @@
         sub: "Admin Desk",
         tagline: "교육행정 업무 데스크 · 행정직·관리직용",
         version: "1.3.1",
-        build: "1214.1102",
+        build: "1221.0930",
         // 묶을 때 날짜·시각이 들어갑니다(새 버전이 적용됐는지 확인용)
         credit: "Made by SmartVibe",
         maker: "SmartVibe",
@@ -2652,7 +2652,9 @@
   function payload() {
     const s = state.settings, t2 = todayStr(), lim = ymd(addDays(/* @__PURE__ */ new Date(), 10));
     const live2 = (x) => !x.done && !x.hidden;
-    const map = (kind) => (x) => ({ id: x.id, kind, title: x.title || "", date: x.date || "", end_date: x.end_date || "", time: x.time || "", place: x.place || "", prio: x.prio || "" });
+    const map = (kind) => (x) => ({ id: x.id, kind, title: x.title || "", date: x.date || "", end_date: x.end_date || "", time: x.time || "", place: x.place || "", prio: x.prio || "", repeat: x.repeat || "", submit: x.submit || "" });
+    const mon = addDays(/* @__PURE__ */ new Date(), -((/* @__PURE__ */ new Date()).getDay() + 6) % 7), monS = ymd(mon);
+    const doneWeek = [...state.deadlines, ...state.tasks, ...state.schedules].filter((x) => !x.hidden && x.done && x.doneAt && ymd(new Date(x.doneAt)) >= monS).length;
     const items = [
       ...state.deadlines.filter((x) => live2(x) && x.date && x.date <= lim).map(map("deadline")),
       ...state.schedules.filter((x) => live2(x) && x.date && x.date <= lim && (x.end_date || x.date) >= t2).map(map("schedule")),
@@ -2668,6 +2670,7 @@
       compressMB: state.settings.compressTargetMB || 10,
       browser: /Whale\//.test(navigator.userAgent) ? "whale" : /Edg\//.test(navigator.userAgent) ? "edge" : "chrome",
       theme: Object.fromEntries(["bg", "card", "fg", "sub", "accent", "border", "danger", "ok", "warn"].map((k) => [k, css(k)])),
+      doneWeek,
       items
     };
   }
@@ -2730,6 +2733,31 @@
           h2.toggleDone(f.item, f.kind);
           toast("✓ 완료: " + f.item.title);
         }
+      } else if (c.type === "snooze" || c.type === "snoozeMany") {
+        // 비서의 [미루기]: days(1=다음 근무일, 2, 7) 또는 to(YYYY-MM-DD)
+        const ids = c.ids || [c.id];
+        let n = 0;
+        for (const id of ids) {
+          const f = h2.findIt && h2.findIt(id);
+          if (f && !f.item.done && h2.snooze) {
+            h2.snooze(f.item, c.to ? 0 : c.days || 1, c.to || void 0);
+            n++;
+          }
+        }
+        if (n > 1) toast(n + "건을 미뤘습니다.");
+      } else if (c.type === "doneMany") {
+        let n = 0;
+        for (const id of c.ids || []) {
+          const f = h2.findIt && h2.findIt(id);
+          if (f && !f.item.done) {
+            h2.toggleDone(f.item, f.kind);
+            n++;
+          }
+        }
+        if (n) toast("✓ " + n + "건 완료했습니다.");
+      } else if (c.type === "yeobi") {
+        const f = h2.findIt && h2.findIt(c.id);
+        if (h2.openYeobi) h2.openYeobi(f ? f.item : null);
       } else if (c.type === "char") {
         state.settings.avatarChar = c.char === "f" ? "f" : "m";
         state.settings.profileAt = (/* @__PURE__ */ new Date()).toISOString();
@@ -3799,7 +3827,7 @@
     const t2 = todayStr();
     const over = !it.done && it.date && it.date < t2 && kind !== "일정" && kind !== "메모";
     const dd = it.date && kind !== "메모" ? ddayText(it.date) : "";
-    const meta = [it.date ? dateLabel(it.date) + (it.end_date ? "~" + dateLabel(it.end_date) : "") : "", it.time, it.place, it.repeat ? "🔁" + it.repeat : ""].filter(Boolean).join(" · ");
+    const meta = [it.date ? dateLabel(it.date) + (it.end_date ? "~" + dateLabel(it.end_date) : "") : "", it.time, it.place, it.repeat ? "🔁" + it.repeat : "", it.submit || ""].filter(Boolean).join(" · ");
     const el = h('<div class="item p' + (PR[it.prio] ?? 2) + (it.done ? " done" : "") + (over ? " over" : "") + (kind === "메모" ? " memo" : "") + '"><div class="item-in"><button class="chk" title="완료">' + (it.done ? "✓" : "") + '</button><div class="item-main"><div class="item-title"></div><div class="item-meta"></div>' + (it.body && opt.body !== false ? '<div class="item-body"></div>' : "") + '<div class="thumbs"></div></div><div class="item-side">' + (dd ? '<span class="dd' + (over ? " red" : dd === "D-DAY" ? " today" : "") + '">' + dd + "</span>" : "") + (it.prio && it.prio !== "보통" && kind !== "메모" ? '<span class="pr">' + it.prio + "</span>" : "") + (!it.done && kind !== "메모" ? '<span class="snz-btns"><button class="btn xs" data-s1 title="내일로 미루기">내일</button><button class="btn xs" data-s7 title="1주 뒤로 미루기">+1주</button><button class="btn xs" data-sx title="날짜 골라 미루기">⋯</button></span>' : "") + '<button class="icon-btn" data-e title="고치기">✎</button><button class="icon-btn" data-d title="지우기">🗑</button></div></div></div>');
     $(".item-title", el).textContent = it.title || "(제목 없음)";
     $(".item-meta", el).textContent = [kind && opt.showKind ? kind : "", meta].filter(Boolean).join(" · ");
@@ -3974,20 +4002,41 @@
     el._end = r.end_date || "";
     return el;
   }
+  // 공문에서 제출 방법·담당자·연락처 뽑기(없으면 빈 글)
+  function submitInfo(t) {
+    t = String(t || "");
+    const bits = [];
+    const hows = [[/업무\s*관리\s*시스템|K-?에듀파인|에듀파인\s*(?:문서|공문)?\s*(?:으로)?\s*(?:회신|제출|보고)/, "업무관리시스템"], [/공문\s*(?:으로\s*)?(?:회신|제출|보고)/, "공문 회신"], [/구글\s*(?:폼|설문)|설문\s*(?:링크|조사\s*(?:링크|참여))|forms\.gle|docs\.google\.com\/forms/i, "온라인 설문"], [/업무\s*포털\s*메신저|메신저(?:로)?\s*(?:제출|회신|송부)/, "메신저"], [/전자\s*우편|이메일|e-?mail|메일(?:로)?\s*(?:제출|회신|송부|발송)/i, "메일"], [/팩스|FAX/i, "팩스"], [/나이스|NEIS/i, "나이스"], [/방문\s*제출|직접\s*제출/, "방문 제출"], [/우편\s*(?:제출|발송)|등기/, "우편"]];
+    for (const [re, name] of hows) if (re.test(t) && !bits.includes(name)) bits.push(name);
+    const out = [];
+    if (bits.length) out.push("📮 " + bits.slice(0, 2).join("·"));
+    const who = t.match(/(?:담당\s*자?|문의(?:\s*처)?|연락\s*처)\s*[:：)\]]?\s*(?:[가-힣]+(?:과|팀|센터)\s*)?([가-힣]{2,4})\s*(장학관|장학사|주무관|사무관|연구사|연구관|교사|팀장|과장|선생님)/);
+    if (who) out.push("👤 " + who[1] + " " + who[2]);
+    const tel = t.match(/(?:☎|전화|연락처|tel|TEL|Tel|\()?\s*(0\d{1,2})[-.)\s]\s?(\d{3,4})[-.\s](\d{4})/);
+    if (tel) out.push("☎ " + tel[1] + "-" + tel[2] + "-" + tel[3]);
+    const mail = t.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/);
+    if (mail) out.push("✉ " + mail[0]);
+    const url = t.match(/https?:\/\/(?:forms\.gle|docs\.google\.com\/forms|naver\.me|bit\.ly|is\.gd|v\.gd)[\w\-./?=&%#~+:]*/i);
+    if (url) out.push("🔗 " + url[0].replace(/[)\].,]+$/, ""));
+    return out.join(" · ");
+  }
   async function pasteClassify(text2) {
     text2 = String(text2 || "").trim();
     if (!text2) return;
     const local = analyze(text2);
+    const subInfo = submitInfo(text2);
     const useAI = hasKey();
     let touched = false;
     const body = h(`<div class="pc">
     <div class="pc-status small" data-st>${useAI ? "✨ AI가 정리하는 중…" : "규칙으로 읽은 결과입니다. 고친 뒤 [등록]을 누르세요."}</div>
     <div class="pc-list" data-list></div>
+    <div class="row gap" style="margin:6px 0"><label class="small" style="flex:0 0 auto">제출·담당</label><input class="inp sm" data-sub style="flex:1" placeholder="제출 방법 · 담당자 · 연락처 (등록하는 항목에 함께 적어 둠)"></div>
     <div class="row gap"><button class="btn sm" data-add>＋ 줄 추가</button><span class="grow"></span><button class="btn sm" data-ai hidden>AI 결과로 바꾸기</button></div>
     <details class="small"><summary>붙여넣은 글 보기</summary><pre class="pre scroll small">${esc(text2)}</pre></details>
     ${useAI ? "" : '<p class="muted small">💡 [설정 → AI]에 Gemini API 키를 넣으면 붙여 넣자마자 AI가 여러 건으로 나눠 정리해 줍니다.</p>'}
   </div>`);
     const list2 = $("[data-list]", body);
+    $("[data-sub]", body).value = subInfo;
     const fill = (rows2) => {
       list2.innerHTML = "";
       rows2.forEach((r) => list2.appendChild(rowEl(r)));
@@ -4016,7 +4065,8 @@
             time: $(".pc-tm", r).value,
             place: $(".pc-p", r).value.trim(),
             prio: $(".pc-pr", r).value,
-            end_date: r._end
+            end_date: r._end,
+            submit: ($("[data-sub]", b).value || "").trim()
           })).filter((r) => r.title);
           if (!rows2.length) {
             toast("등록할 항목을 골라 주세요.");
@@ -4728,11 +4778,24 @@
     save("ct");
   }
   var YEOBI_URL = "https://heatlove-1.github.io/yeobi-app/";
+  var yeobiPrefill = null;
+  // 일정에서 바로 여비: 날짜·시간·장소·제목을 여비 앱 주소에 실어 보냄(여비 앱이 받아서 채움)
+  function openYeobi(it) {
+    yeobiPrefill = it ? { date: it.date || "", time: it.time || "", dest: it.place || "", title: it.title || "" } : null;
+    go("yeobi");
+  }
   function renderYeobi(el) {
     el.innerHTML = "";
-    const page = h(`<div class="page yeobi"><div class="page-head row between"><div><h2>🚗 여비정산 · 출장문서 생성기</h2><p class="muted small">아래 화면에서 바로 쓰거나, 새 탭으로 크게 여세요. (데이터는 여비정산 앱 쪽에 따로 저장됩니다)</p></div>
-    <a class="btn primary" href="${YEOBI_URL}" target="_blank" rel="noopener">새 탭에서 열기 ↗</a></div>
-    <iframe class="yeobi-frame" src="${YEOBI_URL}" title="여비정산 출장문서 생성기" loading="lazy" allow="clipboard-write"></iframe></div>`);
+    let src = YEOBI_URL, note = "";
+    if (yeobiPrefill) {
+      const q = new URLSearchParams({ from: "ad", ...yeobiPrefill });
+      src = YEOBI_URL + "?" + q.toString();
+      note = '<p class="small" style="margin:4px 0 0">📅 <b>' + esc(yeobiPrefill.title || "") + "</b> " + esc([yeobiPrefill.date, yeobiPrefill.time, yeobiPrefill.dest].filter(Boolean).join(" · ")) + " 일정으로 채워 열었어요.</p>";
+      yeobiPrefill = null;
+    }
+    const page = h(`<div class="page yeobi"><div class="page-head row between"><div><h2>🚗 여비정산 · 출장문서 생성기</h2><p class="muted small">아래 화면에서 바로 쓰거나, 새 탭으로 크게 여세요. (데이터는 여비정산 앱 쪽에 따로 저장됩니다)</p>${note}</div>
+    <a class="btn primary" href="${src}" target="_blank" rel="noopener">새 탭에서 열기 ↗</a></div>
+    <iframe class="yeobi-frame" src="${src}" title="여비정산 출장문서 생성기" loading="lazy" allow="clipboard-write"></iframe></div>`);
     el.appendChild(page);
   }
 
@@ -10787,7 +10850,7 @@ function out(o) {
     setGmNavigator(go);
     initAvatar();
     armAutoPop();
-    initNative({ go, findIt, toggleDone, openFileActions, setAvatarOn });
+    initNative({ go, findIt, toggleDone, openFileActions, setAvatarOn, snooze, openYeobi });
     globalDrop();
     onChange((reason) => rerender(reason));
     window.addEventListener("hashchange", () => {
