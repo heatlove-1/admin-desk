@@ -819,7 +819,7 @@ class Avatar:
                 pass
             self.bubble = None
 
-    def rounded(self, build, fill, outline, radius=14, tail=None):
+    def rounded(self, build, fill, outline, radius=14, tail=None, fit=None):
         """둥근 모서리 창. build(frame)으로 내용을 채움. tail='down' 이면 아래 꼬리(말풍선)."""
         tk = self.tk
         top = tk.Toplevel(self.root)
@@ -835,6 +835,9 @@ class Avatar:
         inner = tk.Frame(cv, bg=fill)
         build(inner)
         top.update_idletasks()
+        if fit:
+            fit(inner)
+            top.update_idletasks()
         r = self.px(radius)
         pad = self.px(radius * 0.45)
         iw, ih = inner.winfo_reqwidth(), inner.winfo_reqheight()
@@ -1616,7 +1619,19 @@ class Avatar:
                 tk.Label(sm, text="%s %s %d" % (icon, label, n), bg=bgc, fg=col, font=(FONT, 11, "bold" if n else "normal"),
                          padx=self.px(7), pady=self.px(3)).pack(side="left", padx=(0, self.px(4)))
 
-            # 목록(그룹별 상자)
+            # 목록(그룹별 상자) — 길어지면 이 부분만 스크롤
+            sbw = self.px(7)
+            mid = tk.Frame(f, bg=card)
+            mid.pack(fill="x")
+            cvs = tk.Canvas(mid, bg=card, highlightthickness=0, bd=0, width=W - sbw - self.px(4), yscrollincrement=self.px(24))
+            cvs.pack(side="left", fill="both", expand=True)
+            bar = tk.Canvas(mid, bg=card, highlightthickness=0, bd=0, width=sbw)
+            lst = tk.Frame(cvs, bg=card)
+            cvs.create_window(0, 0, window=lst, anchor="nw", width=W - sbw - self.px(4))
+            self._scroll = (cvs, bar, lst, mid)
+            f2 = f
+            f = lst
+            LW = W - sbw - self.px(4)
             any_item = False
             for key in ("overdue", "today_sc", "today_dl", "soon", "tasks"):
                 arr = b[key]
@@ -1634,7 +1649,7 @@ class Avatar:
                          padx=self.px(9), pady=self.px(4)).pack(side="left")
                 tk.Label(gh, text=" %d " % len(arr), bg=color, fg="#ffffff", font=(FONT, 10, "bold")).pack(side="right", padx=self.px(8))
                 for it in arr[:5]:
-                    self._row(inner, it, color, th, W)
+                    self._row(inner, it, color, th, LW)
                 if len(arr) > 5:
                     more = tk.Label(inner, text="외 %d건 · AD에서 보기 ›" % (len(arr) - 5), bg=card, fg=th["accent"], font=(FONT, 10), cursor="hand2")
                     more.pack(anchor="e", padx=self.px(8), pady=(0, self.px(4)))
@@ -1644,6 +1659,7 @@ class Avatar:
                 if not self.st.get("items") and not self.st.get("savedAt"):
                     msg = "아직 AD와 연결되지 않았어요.\n[AD 열기]를 한 번 눌러 주세요."
                 tk.Label(f, text=msg, bg=card, fg=sub, font=(FONT, 12), pady=self.px(12)).pack()
+            f = f2
 
             # 붙여 넣어 등록
             ta_box = tk.Frame(f, bg=bd)
@@ -1682,7 +1698,7 @@ class Avatar:
             self._btn(ft, "🙈 숨기기", self.hide_me, th, ghost=True).pack(side="right")
             self._btn(ft, "👦/👧", self.switch_char, th, ghost=True).pack(side="right", padx=(0, self.px(4)))
 
-        p, w, h = self.rounded(build, card, bd, radius=16)
+        p, w, h = self.rounded(build, card, bd, radius=16, fit=self._fit_scroll)
         p.bind("<Escape>", lambda e: self.close_panel())
         self.place_near(p, w, h, above_gap=-self.px(4))
         self.panel = p
@@ -1717,6 +1733,74 @@ class Avatar:
         b.bind("<Enter>", lambda e: b.configure(bg=hov))
         b.bind("<Leave>", lambda e: b.configure(bg=bg))
         return b
+
+    def _fit_scroll(self, inner):
+        """패널이 화면 높이를 넘으면 가운데 목록만 스크롤되게 높이를 맞춤."""
+        cvs, bar, lst, mid = self._scroll
+        th = self.theme()
+        l, t, rr, b = self.area()
+        list_h = lst.winfo_reqheight()
+        fixed = inner.winfo_reqheight() - cvs.winfo_reqheight()
+        room = (b - t) - self.px(16) * 2 - self.px(12) - fixed
+        h = min(list_h, max(self.px(140), room))
+        cvs.configure(height=h, scrollregion=(0, 0, 1, list_h))
+        if list_h <= h:
+            return
+        # 얇은 스크롤 막대(끌기 가능) + 마우스 휠
+        bar.configure(height=h)
+        bar.pack(side="right", fill="y", padx=(self.px(4), 0))
+        thumb = {"a": 0.0, "b": 1.0}
+
+        def draw(a, b2):
+            a, b2 = float(a), float(b2)
+            thumb["a"], thumb["b"] = a, b2
+            bar.delete("all")
+            H = bar.winfo_height()
+            H = h if H < 10 else H
+            w = int(bar["width"])
+            round_rect(bar, 0, 0, w, H, w // 2, fill=mix(th["card"], th["fg"], 0.06), outline="")
+            y1, y2 = int(a * H), max(int(a * H) + self.px(24), int(b2 * H))
+            round_rect(bar, 0, y1, w, min(H, y2), w // 2, fill=mix(th["card"], th["fg"], 0.35), outline="")
+        cvs.configure(yscrollcommand=draw)
+        cvs.yview_moveto(0)
+        drag = {"y": None, "a": 0.0}
+
+        def press(e):
+            H = bar.winfo_height()
+            H = h if H < 10 else H
+            if thumb["a"] * H <= e.y <= thumb["b"] * H:
+                drag["y"], drag["a"] = e.y, thumb["a"]
+            else:
+                cvs.yview_moveto(max(0.0, e.y / H - (thumb["b"] - thumb["a"]) / 2))
+                drag["y"], drag["a"] = e.y, thumb["a"]
+
+        def move(e):
+            if drag["y"] is None:
+                return
+            H = bar.winfo_height()
+            H = h if H < 10 else H
+            cvs.yview_moveto(max(0.0, drag["a"] + (e.y - drag["y"]) / H))
+        bar.bind("<Button-1>", press)
+        bar.bind("<B1-Motion>", move)
+        bar.bind("<ButtonRelease-1>", lambda e: drag.update(y=None))
+
+        def wheel(e):
+            d = e.delta if e.delta else (120 if getattr(e, "num", 0) == 4 else -120)
+            cvs.yview_scroll(int(-d / 120) * 2 or (-1 if d > 0 else 1), "units")
+            return "break"
+
+        def bind_all_children(w):
+            w.bind("<MouseWheel>", wheel, add="+")
+            w.bind("<Button-4>", wheel, add="+")
+            w.bind("<Button-5>", wheel, add="+")
+            for c in w.winfo_children():
+                bind_all_children(c)
+        bind_all_children(mid)
+        try:
+            inner.winfo_toplevel().bind("<MouseWheel>", wheel)     # 머리·버튼 위에서 굴려도 목록이 움직이게
+        except Exception:
+            pass
+        draw(0, h / float(list_h))
 
     def _row(self, parent, it, color, th, W):
         tk = self.tk
@@ -1789,6 +1873,17 @@ def selftest():
     a.switch_char()
     assert len(a.imgs) >= 20
     a.open_panel()
+    a.close_panel()
+    # 할 일이 아주 많으면 목록만 스크롤되고 패널은 화면 안에 들어와야 함
+    br.state["items"] = br.state["items"] + [{"id": "m%d" % i, "kind": "task", "title": "긴 할 일 %d번 — 제목이 길어서 두 줄로 넘어가는 경우" % i} for i in range(40)] + \
+        [{"id": "s%d" % i, "kind": "schedule", "title": "일정 %d" % i, "date": t.isoformat(), "time": "%02d:00" % (9 + i % 9)} for i in range(12)]
+    a.st = br.state
+    a.open_panel()
+    a.panel.update_idletasks()
+    cvs, bar, lst, mid = a._scroll
+    l, tp, rr, bt = a.area()
+    assert a.panel.winfo_reqheight() <= (bt - tp), "패널이 화면보다 큼 %d > %d" % (a.panel.winfo_reqheight(), bt - tp)
+    _safe_print("scroll list=%d view=%s bar=%s" % (lst.winfo_reqheight(), cvs["height"], bar.winfo_ismapped()))
     a.close_panel()
     assert desk_tools is not None, "desk_tools 없음"
     if desk_tools.PdfWriter is None:
