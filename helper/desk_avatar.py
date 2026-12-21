@@ -964,6 +964,7 @@ class Avatar:
 
         def build(f):
             f.configure(width=W)
+            tk.Frame(f, bg=card, width=W, height=1).pack()          # 폭을 넉넉하게 고정
             top = tk.Frame(f, bg=color)
             top.pack(fill="x")
             tk.Label(top, text=("📅 곧 시작하는 일정" if sched else "⏰ 마감 알림"), bg=color, fg="#ffffff", font=(FONT, 13, "bold"),
@@ -2258,7 +2259,7 @@ def selftest():
     a.check_alarms()
     a.big_alert(br.state["items"][1], "schedule")
     a.alert.update_idletasks()
-    assert a.alert.winfo_reqwidth() > a.px(400), "큰 알림"
+    assert a.alert.winfo_reqwidth() >= a.px(540), "큰 알림 폭"
     _safe_print("big alert %dx%d" % (a.alert.winfo_reqwidth(), a.alert.winfo_reqheight()))
     a.close_alert()
     a.remind.append((datetime.datetime.now() - datetime.timedelta(seconds=1), br.state["items"][0], "deadline"))
