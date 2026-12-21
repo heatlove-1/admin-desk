@@ -516,6 +516,8 @@ class Avatar:
         self._prog_at = 0
         self.mini = None
         self.started = time.time()
+        self.alert = None
+        self.remind = []           # (시각, 항목, 종류) — '10분 뒤 다시' 알림
 
         dpi_aware()
         r = self.root = tk.Tk()
@@ -887,45 +889,138 @@ class Avatar:
             pass
 
     def check_alarms(self):
-        """오늘 일정 10분 전, 오늘 마감 1시간 전·30분 전·마감 시각에 말풍선으로 알려 줍니다."""
+        """일정: 1시간 전·10분 전 화면 가운데 큰 알림 / 마감: 1시간 전 큰 알림, 30분 전 말풍선, 마감 시각 큰 알림.
+        '10분 뒤 다시'로 미룬 알림도 여기서 다시 띄움."""
         now = datetime.datetime.now()
-        for x in briefing(self.st)["today_dl"]:
+        for r in list(self.remind):                       # 다시 알림
+            if now >= r[0]:
+                self.remind.remove(r)
+                self.big_alert(r[1], r[2])
+                return
+        b = briefing(self.st)
+        plans = [(x, "schedule", ((60, 10.5, "big"), (10, -1, "big"))) for x in b["today_sc"]] + \
+                [(x, "deadline", ((60, 30.5, "big"), (30, 0.5, "bubble"), (0, -5, "big"))) for x in b["today_dl"]]
+        for x, kind, stages in plans:
             tm = x.get("time") or ""
             try:
                 hh, mm = [int(v) for v in tm[:5].split(":")]
             except Exception:
                 continue
             left = (now.replace(hour=hh, minute=mm, second=0, microsecond=0) - now).total_seconds() / 60
-            stage = 60 if 30 < left <= 60 else 30 if 0 < left <= 30 else 0 if -5 < left <= 0 else None
-            key = "%s@%s" % (x.get("id"), stage)
-            if stage is None or key in self.alarmed:
-                continue
-            # 늦게 켜졌으면 앞 단계는 건너뜀
-            for st_ in (60, 30, 0):
-                if st_ >= stage:
-                    self.alarmed.add("%s@%s" % (x.get("id"), st_))
-            head = "⏰ 마감 시간이에요!" if stage == 0 else "⏰ 마감 %d분 전" % round(left)
-            self.say("%s\n%s · %s까지%s" % (head, x.get("title", ""), tm, ("\n" + x["submit"]) if x.get("submit") else ""), 45, "alarm",
-                     on_click=lambda it=x: self.open_item(it))
-            self.shake()
-            self.ding()
-            return
-        for x in briefing(self.st)["today_sc"]:
-            tm = x.get("time") or ""
-            if len(tm) < 4 or x.get("id") in self.alarmed:
-                continue
+            for top, low, how in stages:
+                if not (low < left <= top):
+                    continue
+                key = "%s@%s" % (x.get("id"), top)
+                if key in self.alarmed:
+                    break
+                for t2, _l, _h in stages:          # 늦게 켜졌으면 앞 단계는 건너뜀
+                    if t2 >= top:
+                        self.alarmed.add("%s@%s" % (x.get("id"), t2))
+                if how == "big":
+                    self.big_alert(x, kind)
+                else:
+                    self.say("⏰ 마감 %d분 전\n%s · %s까지%s" % (round(left), x.get("title", ""), tm, ("\n" + x["submit"]) if x.get("submit") else ""),
+                             45, "alarm", on_click=lambda it=x: self.open_item(it))
+                    self.shake()
+                    self.ding()
+                return
+
+    def close_alert(self):
+        w = getattr(self, "alert", None)
+        if w is not None:
             try:
-                hh, mm = [int(v) for v in tm[:5].split(":")]
+                w.destroy()
             except Exception:
-                continue
-            at = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
-            left = (at - now).total_seconds() / 60
-            if 0 <= left <= 10:
-                self.alarmed.add(x.get("id"))
-                self.say("⏰ %s %s\n%d분 뒤에 시작해요.%s" % (tm, x.get("title", ""), round(left), ("\n📍 " + x["place"]) if x.get("place") else ""), 30, "alarm",
-                         on_click=lambda it=x: self.open_item(it))
-                self.shake()
-                self.ding()
+                pass
+        self.alert = None
+
+    def big_alert(self, x, kind):
+        """화면 가운데에 크게 띄우는 일정·마감 알림(누를 때까지 떠 있고, 5분 뒤 저절로 닫힘)."""
+        tk = self.tk
+        self.close_alert()
+        self.hide_bubble()
+        th = self.theme()
+        card, fg, sub = th["card"], th["fg"], th["sub"]
+        sched = kind == "schedule"
+        color = "#2563eb" if sched else "#e5484d"
+        tm = (x.get("time") or "")[:5]
+        try:
+            hh, mm = [int(v) for v in tm.split(":")]
+            at = datetime.datetime.now().replace(hour=hh, minute=mm, second=0, microsecond=0)
+        except Exception:
+            at = None
+        W = self.px(560)
+        lab = {}
+
+        def left_text():
+            if at is None:
+                return "오늘"
+            m = (at - datetime.datetime.now()).total_seconds() / 60
+            if m <= 0.5:
+                return "지금 시작이에요!" if sched else "마감 시간이에요!"
+            if m >= 60:
+                return "1시간 뒤 시작" if sched else "마감 1시간 전"
+            return ("%d분 뒤 시작" if sched else "마감 %d분 전") % max(1, round(m))
+
+        def build(f):
+            f.configure(width=W)
+            top = tk.Frame(f, bg=color)
+            top.pack(fill="x")
+            tk.Label(top, text=("📅 곧 시작하는 일정" if sched else "⏰ 마감 알림"), bg=color, fg="#ffffff", font=(FONT, 13, "bold"),
+                     padx=self.px(14), pady=self.px(8)).pack(side="left")
+            xb = tk.Label(top, text="✕", bg=color, fg="#ffffff", font=(FONT, 14), padx=self.px(12), cursor="hand2")
+            xb.pack(side="right")
+            xb.bind("<Button-1>", lambda e: self.close_alert())
+            body = tk.Frame(f, bg=card)
+            body.pack(fill="x", padx=self.px(18), pady=(self.px(14), self.px(6)))
+            row = tk.Frame(body, bg=card)
+            row.pack(fill="x")
+            tk.Label(row, text=tm or "오늘", bg=card, fg=color, font=(FONT, 34, "bold")).pack(side="left")
+            lab["left"] = tk.Label(row, text=left_text(), bg=mix(card, color, 0.12), fg=color, font=(FONT, 14, "bold"),
+                                   padx=self.px(10), pady=self.px(4))
+            lab["left"].pack(side="left", padx=(self.px(14), 0), pady=(self.px(10), 0))
+            tk.Label(body, text=x.get("title") or "", bg=card, fg=fg, font=(FONT, 20, "bold"), justify="left", anchor="w",
+                     wraplength=W - self.px(40)).pack(fill="x", pady=(self.px(6), self.px(2)))
+            for line in [("📍 " + x["place"]) if x.get("place") else "", x.get("submit") or ""]:
+                if line:
+                    tk.Label(body, text=line, bg=card, fg=sub, font=(FONT, 13), justify="left", anchor="w",
+                             wraplength=W - self.px(40)).pack(fill="x", pady=(self.px(2), 0))
+            btns = tk.Frame(f, bg=card)
+            btns.pack(fill="x", padx=self.px(18), pady=(self.px(10), self.px(16)))
+            self._btn(btns, "확인", self.close_alert, th, primary=True).pack(side="right")
+            self._btn(btns, "AD에서 보기", lambda: (self.close_alert(), self.open_item(x)), th).pack(side="right", padx=(0, self.px(6)))
+            if at is None or at > datetime.datetime.now() + datetime.timedelta(minutes=11):
+                self._btn(btns, "⏰ 10분 뒤 다시", lambda: (self.remind.append((datetime.datetime.now() + datetime.timedelta(minutes=10), x, kind)),
+                                                          self.close_alert()), th).pack(side="left")
+            if is_trip(x):
+                self._btn(btns, "🚗 여비", lambda: (self.close_alert(), self.yeobi_item(x)), th, color="#0d9488").pack(side="left", padx=(self.px(6), 0))
+
+        win, w, h = self.rounded(build, card, color, radius=18)
+        l, t, rr, bt = self.area()
+        win.geometry("+%d+%d" % (l + (rr - l - w) // 2, t + max(self.px(40), (bt - t - h) // 3)))
+        win.bind("<Escape>", lambda e: self.close_alert())
+        self.alert = win
+        try:
+            win.lift()
+            win.focus_force()
+        except Exception:
+            pass
+
+        def tick_left(n=0):
+            if self.alert is not win:
+                return
+            try:
+                lab["left"].configure(text=left_text(), bg=mix(card, color, 0.22 if n % 2 else 0.12))   # 살짝 깜빡임
+            except Exception:
+                return
+            if n < 300:
+                win.after(1000, lambda: tick_left(n + 1))
+            else:
+                self.close_alert()
+        tick_left()
+        self.set_expr("alarm", 6)
+        self.shake()
+        self.ding()
 
     # ---------- 말풍선
     def hide_bubble(self):
@@ -2161,6 +2256,15 @@ def selftest():
     assert is_trip(br.state["items"][1]) and not is_trip({"kind": "schedule", "place": "교육청 3층"}), "출장 판별"
     a.yeobi_item(br.state["items"][1])
     a.check_alarms()
+    a.big_alert(br.state["items"][1], "schedule")
+    a.alert.update_idletasks()
+    assert a.alert.winfo_reqwidth() > a.px(400), "큰 알림"
+    _safe_print("big alert %dx%d" % (a.alert.winfo_reqwidth(), a.alert.winfo_reqheight()))
+    a.close_alert()
+    a.remind.append((datetime.datetime.now() - datetime.timedelta(seconds=1), br.state["items"][0], "deadline"))
+    a.check_alarms()
+    assert a.alert is not None and not a.remind, "다시 알림"
+    a.close_alert()
     a.check_report()
     cmds = [c["type"] for c in br.take()]
     _safe_print("cmds", cmds)
