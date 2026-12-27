@@ -890,3 +890,11 @@ label.tw { cursor: pointer }
 /* ---- 업무포털 바로가기 ---- */
 .portal-btn { text-decoration: none; color: inherit; display: inline-flex; align-items: center; gap: 4px }
 @media (max-width: 760px) { .portal-btn span { display: none } }
+
+/* 작년 업무 참고 */
+.ly-row{display:flex;align-items:flex-start;gap:10px;padding:9px 0;border-top:1px solid var(--border)}
+.ly-row:first-of-type{border-top:0}
+.ly-row .pill{flex:0 0 auto;margin-top:2px}
+.ly-main{flex:1;min-width:0}
+.ly-main>b{display:block;word-break:keep-all}
+.ly-have{color:var(--ok);margin-top:2px}
