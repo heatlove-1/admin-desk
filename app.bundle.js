@@ -347,7 +347,7 @@
         sub: "Admin Desk",
         tagline: "교육행정 업무 데스크 · 행정직·관리직용",
         version: "1.3.1",
-        build: "1227.1650",
+        build: "1227.1730",
         // 묶을 때 날짜·시각이 들어갑니다(새 버전이 적용됐는지 확인용)
         credit: "Made by SmartVibe",
         maker: "SmartVibe",
@@ -10596,24 +10596,25 @@ function out(o) {
   function lyNorm(t2) {
     return String(t2 || "").replace(/\d{1,2}\s*:\s*\d{2}/g, "").replace(/까지|하여|주시기|바랍니다|업무\s*관리\s*시스템|으로|에서|관련|요청|안내|알림|협조|부탁/g, "").replace(/\[[^\]]{0,8}\]|\([^)]{0,6}\)/g, "").replace(/(?:19|20)\d\d\s*(?:년도?|학년도)?/g, "").replace(/제?\s*\d+\s*(?:회|차|기)/g, "").replace(/\d+\s*월|\d+\s*\.\s*\d+\s*\.?/g, "").replace(/[\s\-_·,.:;!?'"“”‘’()[\]{}<>~]/g, "").toLowerCase();
   }
+  var lyBgCache = /* @__PURE__ */ new Map();
+  function lyBg(t2) {
+    let c = lyBgCache.get(t2);
+    if (c) return c;
+    const s = lyNorm(t2), m = /* @__PURE__ */ new Map();
+    for (let i = 0; i < s.length - 1; i++) m.set(s.slice(i, i + 2), (m.get(s.slice(i, i + 2)) || 0) + 1);
+    if (lyBgCache.size > 2e4) lyBgCache.clear();
+    lyBgCache.set(t2, c = { s, m, n: Math.max(0, s.length - 1) });
+    return c;
+  }
   function lySim(a, b) {
-    a = lyNorm(a);
-    b = lyNorm(b);
-    if (!a || !b) return 0;
-    if (a === b) return 1;
-    if (a.length >= 4 && b.length >= 4 && (a.includes(b) || b.includes(a))) return 0.9;
-    const bg = (s) => {
-      const m = /* @__PURE__ */ new Map();
-      for (let i = 0; i < s.length - 1; i++) m.set(s.slice(i, i + 2), (m.get(s.slice(i, i + 2)) || 0) + 1);
-      return m;
-    };
-    const A = bg(a), B = bg(b);
-    let inter = 0, na = 0, nb = 0;
-    for (const v of A.values()) na += v;
-    for (const v of B.values()) nb += v;
-    for (const [k, v] of A) inter += Math.min(v, B.get(k) || 0);
-    const dice = na + nb ? 2 * inter / (na + nb) : 0, cont = Math.min(na, nb) >= 3 ? inter / Math.min(na, nb) : 0;
-    return Math.max(dice, 0.85 * cont);   // 한쪽 제목이 길어도(공문 문장 그대로) 핵심 낱말이 다 들어 있으면 같은 일로 봄
+    const A = lyBg(String(a || "")), B = lyBg(String(b || ""));
+    if (!A.s || !B.s) return 0;
+    if (A.s === B.s) return 1;
+    if (A.s.length >= 4 && B.s.length >= 4 && (A.s.includes(B.s) || B.s.includes(A.s))) return 0.9;
+    let inter = 0;
+    for (const [k, v] of A.m) inter += Math.min(v, B.m.get(k) || 0);
+    const mn = Math.min(A.n, B.n), dice = A.n + B.n ? 2 * inter / (A.n + B.n) : 0;
+    return Math.max(dice, mn >= 3 ? 0.85 * inter / mn : 0);   // 한쪽 제목이 길어도 핵심 낱말이 다 들어 있으면 같은 일로 봄
   }
   // 작년 날짜 → 올해 같은 날(주말·공휴일이면 그 앞 근무일, 일정은 다음 근무일)
   function lyShift(d, kind, years) {
@@ -10653,47 +10654,90 @@ function out(o) {
     download(blob, "AD 업무 기록 " + year + ".xlsx");
     toast("📥 " + year + "년 업무 " + (rows.length - 1) + "건을 엑셀로 받았어요.");
   }
-  // 엑셀 읽기: AD에서 받은 파일이면 그대로, 다른 양식이면 '날짜'·'제목(업무명/내용)' 칸을 찾아서 읽음
+  // 엑셀 머리글에서 쓸 칸 찾기. AD 엑셀, 업무관리시스템 문서 목록, 인수인계용 월별 업무표를 모두 읽음
+  function lyCols(H) {
+    H = H.map((v) => String(v || "").replace(/\s/g, ""));
+    const col = (...res) => {
+      for (const re of res) {
+        const i = H.findIndex((v) => re.test(v));
+        if (i >= 0) return i;
+      }
+      return -1;
+    };
+    return {
+      kind: col(/^구분$/), date: col(/^(날짜|일자|일시)$/, /^(문서)?(등록|생산|기안|결재|시행|접수|발송|처리)(일자|일시|일)$/, /^(기한|마감일|제출일|시작일|행사일|추진일)/, /일자|날짜|일시/),
+      month: col(/^(월|월별|시기|추진시기|추진월|추진일정)$/), end: col(/^끝날짜$|종료일/), time: col(/^시간$|시각/),
+      title: col(/^(문서)?제목$|제목/, /업무명|건명|사업명|행사명/, /업무내용|주요업무|추진내용|세부내용/, /^(업무|내용|일정)$/),
+      place: col(/장소/), sub: col(/^제출·담당$|제출처|제출방법/), who: col(/기안자|담당자|작성자|처리자|업무담당|^담당$/), rep: col(/^반복$/), memo: col(/메모|비고/, /과제(카드)?명?$/)
+    };
+  }
+  function lyDate(v) {
+    v = String(v || "").trim();
+    let m = v.match(/(\d{4})\s*[-./년]\s*(\d{1,2})\s*[-./월]\s*(\d{1,2})/) || v.match(/^(20\d\d)(\d\d)(\d\d)(?!\d)/);
+    if (!m && (m = v.match(/^'?(\d\d)\s*[-./]\s*(\d{1,2})\s*[-./]\s*(\d{1,2})/))) m[1] = "20" + m[1];
+    if (m) return +m[2] >= 1 && +m[2] <= 12 && +m[3] >= 1 && +m[3] <= 31 ? m[1] + "-" + m[2].padStart(2, "0") + "-" + m[3].padStart(2, "0") : "";
+    if (/^[34]\d{4}(\.\d+)?$/.test(v)) return new Date(Date.UTC(1899, 11, 30) + Math.floor(+v) * 864e5).toISOString().slice(0, 10);
+    return "";
+  }
   async function lyImport(file) {
     const book = await readXlsx(await file.arrayBuffer());
-    const sheet = book.sheets.find((s) => !s.hidden) || book.sheets[0];
-    const raw = await sheetRows(book, sheet);
-    const grid = raw.map((r) => r.cells.map((c) => cellText(c).trim()));
-    let hi = grid.findIndex((r) => r.some((v) => /^(날짜|일자|기한|마감일|제출일|일시)$/.test(v)) && r.some((v) => /제목|업무|내용|건명|사업명|일정/.test(v)));
-    if (hi < 0) throw new Error("'날짜'와 '제목' 칸이 있는 엑셀이어야 해요.");
-    const H = grid[hi], col = (re) => H.findIndex((v) => re.test(v));
-    const C = { kind: col(/^구분$|종류/), date: col(/^(날짜|일자|기한|마감일|제출일|일시)$/), end: col(/끝|종료/), time: col(/^시간$|시각/), title: col(/제목|업무명|건명|사업명|^업무$|^내용$|^일정$/), place: col(/장소/), sub: col(/제출|담당/), rep: col(/반복/), memo: col(/메모|비고|내용/) };
-    const norm = (v) => {
-      v = String(v || "").trim();
-      let m = v.match(/(\d{4})[-./년\s]+(\d{1,2})[-./월\s]+(\d{1,2})/);
-      if (m) return m[1] + "-" + m[2].padStart(2, "0") + "-" + m[3].padStart(2, "0");
-      if (/^\d{5}(\.\d+)?$/.test(v)) return ymd(new Date(Date.UTC(1899, 11, 30) + Math.floor(+v) * 864e5));
-      return "";
-    };
-    const items = [];
-    for (const r of grid.slice(hi + 1)) {
-      const title = (r[C.title] || "").trim(), date = norm(r[C.date]);
-      if (!title || !date) continue;
-      let kind = (r[C.kind] || "").trim();
-      if (!LY_KIND[kind]) kind = /회의|대회|연수|행사|설명회|협의회|평가회|시상|간담회|출장/.test(title) ? "일정" : /제출|보고|회신|마감|신청/.test(title) ? "마감" : "업무";
-      items.push({ kind, date, end_date: norm(r[C.end]), time: (r[C.time] || "").match(/^\d{1,2}:\d{2}/) ? r[C.time].slice(0, 5).padStart(5, "0") : "", title, place: C.place >= 0 ? r[C.place] || "" : "", submit: C.sub >= 0 ? r[C.sub] || "" : "", repeat: C.rep >= 0 ? r[C.rep] || "" : "", memo: C.memo >= 0 && C.memo !== C.title ? r[C.memo] || "" : "" });
+    const now = /* @__PURE__ */ new Date(), cy = now.getFullYear(), items = [];
+    const fy = +(file.name.match(/20\d\d/) || [])[0] || (now.getMonth() === 11 ? cy : cy - 1);   // 연도가 없는 월별 표일 때
+    let found = false;
+    for (const sheet of book.sheets.filter((x) => !x.hidden)) {
+      const grid = (await sheetRows(book, sheet)).map((r) => Array.from(r.cells, (c) => cellText(c).trim()));
+      let C = null, hi = -1;
+      for (let i = 0; i < Math.min(grid.length, 30); i++) {
+        const c = lyCols(grid[i]);
+        if (c.title >= 0 && (c.date >= 0 || c.month >= 0)) {
+          C = c;
+          hi = i;
+          break;
+        }
+      }
+      if (!C) continue;
+      found = true;
+      const at = (r, i) => i >= 0 ? r[i] || "" : "";
+      let lastM = "";
+      for (const r of grid.slice(hi + 1)) {
+        let date = lyDate(at(r, C.date)), noDay = false;
+        if (!date && C.month >= 0) {
+          const m = at(r, C.month).match(/(\d{1,2})\s*월|^(\d{1,2})$/);
+          if (m && +(m[1] || m[2]) >= 1 && +(m[1] || m[2]) <= 12) lastM = (m[1] || m[2]).padStart(2, "0");
+          if (lastM) {
+            date = fy + "-" + lastM + "-01";
+            noDay = true;
+          }
+        }
+        const cell = at(r, C.title);
+        if (!cell || !date) continue;
+        // 월별 표는 한 칸에 여러 줄로 적은 업무를 하나씩 나눔
+        const titles = noDay ? cell.split(/\n/).map((x) => x.replace(/^[\s\-·•○◦▪*]+/, "").trim()).filter(Boolean) : [cell.replace(/\s+/g, " ")];
+        for (const title of titles) {
+          let kind = at(r, C.kind);
+          if (!LY_KIND[kind]) kind = /회의|대회|연수|행사|설명회|협의회|평가회|시상|간담회|출장/.test(title) && !/제출|보고|신청/.test(title) ? "일정" : /제출|보고|회신|마감|신청/.test(title) ? "마감" : "업무";
+          const tm = at(r, C.time).match(/^(\d{1,2}):(\d{2})/);
+          items.push({ kind, date, noDay, end_date: lyDate(at(r, C.end)), time: tm ? tm[1].padStart(2, "0") + ":" + tm[2] : "", title, place: at(r, C.place), submit: at(r, C.sub), who: at(r, C.who).split(/\n/)[0], repeat: at(r, C.rep), memo: at(r, C.memo) });
+        }
+      }
     }
+    if (!found) throw new Error("'날짜(등록일자·시행일 등)'나 '월' 칸과 '제목(업무명)' 칸이 있는 엑셀이어야 해요.");
     if (!items.length) throw new Error("읽을 업무가 없어요(날짜·제목이 비어 있어요).");
     const years = items.map((x) => +x.date.slice(0, 4)).sort(), year = years[Math.floor(years.length / 2)];
-    const cy = (/* @__PURE__ */ new Date()).getFullYear(), shift = year >= cy ? 1 : cy - year;   // 올해 파일(연말에 미리 받기)이면 내년으로
+    const shift = year >= cy ? 1 : cy - year;   // 올해 파일(연말에 미리 받기)이면 내년으로
+    items.sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
     items.forEach((x, i) => {
       x.id = "ly" + i;
       x.next = lyShift(x.date, x.kind, shift);
       x.nextEnd = x.end_date ? lyShift(x.end_date, x.kind, shift) : "";
       x.nextTitle = lyTitle(x.title, shift);
     });
-    items.sort((a, b) => (a.next + (a.time || "")).localeCompare(b.next + (b.time || "")));
     state.lastYear = { year, shift, file: file.name, at: Date.now(), items };
     save("lastyear");
     return state.lastYear;
   }
   function lyAdd(r) {
-    const it = addItem(r.kind, { title: r.nextTitle || r.title, date: r.next, end_date: r.nextEnd || "", time: r.time || "", place: r.place || "", submit: r.submit || "", repeat: r.repeat || "", body: "(작년 " + r.date + " 업무 참고)" + (r.memo ? "\n" + r.memo : "") });
+    const it = addItem(r.kind, { title: r.nextTitle || r.title, date: r.next, end_date: r.nextEnd || "", time: r.time || "", place: r.place || "", submit: r.submit || "", repeat: r.repeat || "", body: "(" + (r.noDay ? r.date.slice(0, 7) : r.date) + " 전임자·작년 업무 참고)" + (r.memo ? "\n" + r.memo : "") });
     r.added = it.id;
     save("lastyear");
     return it;
@@ -10705,17 +10749,27 @@ function out(o) {
     const t2 = todayStr(), until = ymd(addDays(/* @__PURE__ */ new Date(), days)), pool = lyThisYear();
     return L.items.filter((r) => !r.added && !r.skip && r.next >= t2 && r.next <= until && !lyMatch(r, pool));
   }
+  // 같은 달에 제목이 같은 것(기안·시행·재발송 등)은 한 줄로 묶음
+  function lyGroup(list, pool) {
+    const g = /* @__PURE__ */ new Map();
+    for (const r of list) {
+      const k = r.date.slice(5, 7) + "|" + (lyNorm(r.title) || r.title);
+      if (g.has(k)) g.get(k).list.push(r);
+      else g.set(k, { r, list: [r] });
+    }
+    return [...g.values()].map((x) => {
+      const added = x.list.some((r) => r.added), skip = x.list.some((r) => r.skip), m = added ? null : lyMatch(x.r, pool);
+      return { ...x, m, mon: +x.r.date.slice(5, 7), st: added ? "added" : m ? "have" : skip ? "skip" : "none" };
+    });
+  }
   function renderLastYear(el) {
     el.innerHTML = "";
-    const L = state.lastYear, y = (/* @__PURE__ */ new Date()).getFullYear();
-    const page = h(`<div class="page"><div class="page-head"><h2>🗂 작년 업무 참고</h2><p class="muted small">한 해 업무를 엑셀로 받아 두었다가, 다음 해에 불러오면 <b>올해도 있는 일</b>과 <b>아직 안 챙긴 일</b>을 나눠 보여 줍니다. 엑셀은 내 PC에만 저장돼요.</p></div>
-      <div class="grid2">
-        <div class="card"><h3>📥 업무를 엑셀로 받기</h3><p class="muted small">마감·일정·업무(끝낸 일 포함)를 날짜순으로 한 시트에 담아요. 해가 바뀌기 전에 받아 두세요.</p>
-          <div class="row gap wrap"><select class="inp sm" data-y style="width:auto">${[y, y - 1, y + 1].map((v) => `<option value="${v}">${v}년</option>`).join("")}</select><button class="btn primary" data-exp>엑셀로 받기</button></div></div>
-        <div class="card"><h3>📂 작년 엑셀 불러오기</h3><p class="muted small">여기서 받은 엑셀이나, '날짜'와 '제목(업무명)' 칸이 있는 다른 엑셀도 읽어요. 날짜는 올해 같은 날(쉬는 날이면 근무일)로 옮기고, 제목의 연도·회차도 한 해 올려요.</p>
-          <div class="row gap wrap"><button class="btn primary" data-imp>엑셀 불러오기</button>${L ? `<span class="muted small">불러온 파일: ${esc(L.file || "")} · ${L.year}년 ${L.items.length}건</span><button class="btn sm ghost" data-clear>지우기</button>` : ""}</div></div>
-      </div>
-      <div data-list></div></div>`);
+    const L = state.lastYear, now = /* @__PURE__ */ new Date(), y = now.getFullYear(), cm = now.getMonth() + 1, has = !!(L && L.items && L.items.length);
+    const ty = has ? L.year + L.shift : y;
+    const imp = `<button class="btn ${has ? "" : "primary"}" data-imp>📂 ${has ? "다른 엑셀 불러오기" : "전임자 업무 엑셀 불러오기"}</button>`;
+    const exp = `<select class="inp sm" data-y style="width:auto">${[y, y - 1].map((v) => `<option value="${v}">${v}년</option>`).join("")}</select><button class="btn" data-exp>📥 내 업무 엑셀로 받기</button>`;
+    const page = h(`<div class="page"><div class="page-head"><h2>🗂 작년 업무 참고</h2><p class="muted small">전임자(또는 내가) 작년에 <b>몇 월에 어떤 일을 했는지</b> 월별로 훑어보고, 필요한 일만 가져옵니다.</p></div>
+      ${has ? `<div class="card"><div class="row between wrap gap"><div class="small"><b>${esc(L.file || "")}</b> <span class="muted">· ${L.year}년 · ${L.items.length}건</span></div><div class="row gap wrap">${imp}<button class="btn ghost" data-clear>지우기</button>${exp}</div></div></div><div data-list></div>` : `<div class="card"><h3>불러올 수 있는 엑셀</h3><ul class="small ly-help"><li><b>업무관리시스템 문서 목록</b> — 등록일자(시행일·결재일)와 제목 칸이 있는 엑셀</li><li><b>인수인계용 업무표</b> — '월'과 '업무내용' 칸이 있는 표</li><li><b>AD에서 받은 엑셀</b> — 아래 [내 업무 엑셀로 받기]로 만든 파일</li></ul><div class="row gap wrap">${imp}${exp}</div><p class="muted small">파일 내용은 이 브라우저에만 저장됩니다. 옛 형식(.xls)은 엑셀에서 .xlsx로 다시 저장해 주세요.</p></div>`}</div>`);
     el.appendChild(page);
     $("[data-exp]", page).onclick = () => lyExport($("[data-y]", page).value).catch((e) => toast("엑셀을 만들지 못했어요: " + e.message, 4e3));
     $("[data-imp]", page).onclick = async () => {
@@ -10723,64 +10777,109 @@ function out(o) {
       if (!f) return;
       try {
         const r = await lyImport(f);
+        el._ly = null;
         toast("📂 " + r.year + "년 업무 " + r.items.length + "건을 불러왔어요.");
         renderLastYear(el);
       } catch (e) {
         toast(e.message, 5e3);
       }
     };
-    const clr = $("[data-clear]", page);
-    if (clr) clr.onclick = () => {
-      if (!confirm("불러온 작년 업무를 지울까요? (올해 업무는 그대로예요)")) return;
+    if (!has) return;
+    $("[data-clear]", page).onclick = () => {
+      if (!confirm("불러온 작년 업무를 지울까요? (이미 가져온 업무는 그대로 남아요)")) return;
       state.lastYear = null;
       save("lastyear");
       renderLastYear(el);
     };
-    if (!L || !L.items) return;
-    const pool = lyThisYear();
-    const rows = L.items.map((r) => ({ r, m: r.added ? null : lyMatch(r, pool) }));
-    const cnt = { all: rows.length, have: rows.filter((x) => x.m).length, added: rows.filter((x) => x.r.added).length };
-    cnt.none = rows.filter((x) => !x.m && !x.r.added && !x.r.skip).length;
-    let flt = el._lyF || "none";
-    const box = $("[data-list]", page);
-    const draw = () => {
-      el._lyF = flt;
-      const show = rows.filter((x) => flt === "all" || flt === "have" && x.m || flt === "added" && x.r.added || flt === "none" && !x.m && !x.r.added && !x.r.skip);
-      const months = {};
-      show.forEach((x) => (months[x.r.next.slice(0, 7)] = months[x.r.next.slice(0, 7)] || []).push(x));
-      const chip = (k, label) => `<button class="btn sm ${flt === k ? "primary" : ""}" data-f="${k}">${label}</button>`;
-      box.innerHTML = `<div class="card"><div class="row between wrap gap"><div class="row gap wrap">${chip("none", "올해 아직 없음 " + cnt.none)}${chip("have", "올해도 있음 " + cnt.have)}${chip("added", "가져옴 " + cnt.added)}${chip("all", "전체 " + cnt.all)}</div>
-        ${flt === "none" && cnt.none ? `<button class="btn" data-bulk>＋ 보이는 ${show.length}건 모두 올해로 가져오기</button>` : ""}</div>
-        <p class="muted small" style="margin:8px 0 0">제목이 비슷하고 날짜가 두 달 반 안쪽이면 '올해도 있음'으로 봐요. 연도·회차·말머리는 빼고 비교해요.</p></div>` + (Object.keys(months).sort().map((mk) => `<div class="card"><h3>${+mk.slice(5)}월 <small class="muted">${months[mk].length}건</small></h3>` + months[mk].map(({ r, m }) => `<div class="ly-row" data-id="${r.id}">
-          <span class="pill">${r.kind}</span>
-          <div class="ly-main"><b>${esc(r.nextTitle || r.title)}</b><div class="muted small">작년 ${esc(r.date.slice(5).replace("-", ". "))}.${r.time ? " " + esc(r.time) : ""} → 올해 <b>${esc(r.next.slice(5).replace("-", ". "))}.</b>${r.place ? " · " + esc(r.place) : ""}${r.submit ? " · " + esc(r.submit) : ""}</div>
-          ${m ? `<div class="small ly-have">✓ 올해 있음: ${esc(m[1].title)} <span class="muted">(${esc(m[0])} ${esc((m[1].date || "").slice(5).replace("-", ". "))}${m[1].done ? " · 완료" : ""})</span></div>` : ""}</div>
-          <div class="row gap">${r.added ? '<span class="muted small">가져옴 ✓</span>' : m ? "" : `<button class="btn sm primary" data-add>＋ 올해로</button><button class="btn sm ghost" data-skip title="올해는 없는 일로 표시">올해 없음</button>`}</div></div>`).join("") + "</div>").join("") || '<div class="card muted">해당하는 업무가 없어요.</div>');
-      $$("[data-f]", box).forEach((b) => b.onclick = () => {
-        flt = b.dataset.f;
-        draw();
+    const V = el._ly = el._ly || { mon: cm, flt: "all", who: "", q: "" };
+    const pool = lyThisYear(), box = $("[data-list]", page), md = (d) => +d.slice(5, 7) + ". " + +d.slice(8, 10) + ".";
+    const people = /* @__PURE__ */ new Map();
+    L.items.forEach((r) => r.who && people.set(r.who, (people.get(r.who) || 0) + 1));
+    const pick = () => lyGroup(L.items.filter((r) => !V.who || r.who === V.who), pool);
+    let rows = pick();
+    box.innerHTML = `<div class="row gap wrap ly-bar"><input class="inp sm" data-q placeholder="🔍 열두 달 전체에서 찾기" value="${esc(V.q)}">${people.size > 1 ? `<select class="inp sm" data-who><option value="">담당자 전체</option>${[...people].sort((a, b) => b[1] - a[1]).map(([n, c]) => `<option value="${esc(n)}" ${n === V.who ? "selected" : ""}>${esc(n)} (${c})</option>`).join("")}</select>` : ""}</div><div class="ly-months" data-months></div><div class="card" data-detail></div>`;
+    const drawMonths = () => {
+      $("[data-months]", box).innerHTML = Array.from({ length: 12 }, (_, i) => i + 1).map((n) => {
+        const a = rows.filter((x) => x.mon === n), none = a.filter((x) => x.st === "none").length;
+        const tag = n === cm ? '<span class="ly-tag now">이번 달</span>' : n === cm % 12 + 1 ? '<span class="ly-tag">다음 달</span>' : "";
+        return `<button class="ly-month ${!V.q && V.mon === n ? "on" : ""} ${a.length ? "" : "empty"}" data-m="${n}"><div class="ly-mh"><b>${n}월</b>${tag}<span class="muted small">${a.length ? a.length + "건" : ""}</span></div>${a.length ? "<ul>" + a.slice(0, 4).map((x) => "<li>" + esc(x.r.title) + "</li>").join("") + "</ul>" + (a.length > 4 ? `<div class="muted small">외 ${a.length - 4}건</div>` : "") : '<div class="muted small">기록 없음</div>'}</button>`;
+      }).join("");
+      $$("[data-m]", box).forEach((b) => b.onclick = () => {
+        V.mon = +b.dataset.m;
+        V.q = $("[data-q]", box).value = "";
+        V.flt = "all";
+        drawMonths();
+        drawDetail();
+        $("[data-detail]", box).scrollIntoView({ behavior: "smooth", block: "nearest" });
       });
-      const byId = (id) => L.items.find((x) => x.id === id);
-      $$("[data-add]", box).forEach((b) => b.onclick = () => {
-        const r = byId(b.closest(".ly-row").dataset.id);
-        lyAdd(r);
-        toast("＋ " + (r.nextTitle || r.title) + " → " + r.next.slice(5).replace("-", ". ") + ".");
-        renderLastYear(el);
+    };
+    const drawDetail = () => {
+      const d = $("[data-detail]", box), q = V.q.replace(/\s/g, "").toLowerCase();
+      const base2 = rows.filter((x) => q ? (x.r.title + x.r.memo + x.r.place + x.r.who).replace(/\s/g, "").toLowerCase().includes(q) : x.mon === V.mon);
+      const n = (k) => base2.filter((x) => x.st === k).length;
+      const show = base2.filter((x) => V.flt === "all" || x.st === V.flt);
+      const chip = (k, label) => `<button class="btn sm ${V.flt === k ? "primary" : ""}" data-f="${k}">${label}</button>`;
+      const none = show.filter((x) => x.st === "none");
+      d.innerHTML = `<div class="row between wrap gap"><h3 style="margin:0">${q ? "‘" + esc(V.q) + "’ 찾은 결과" : `${L.year}년 ${V.mon}월에 한 일`} <small class="muted">${base2.length}건</small></h3><div class="row gap wrap">${chip("all", "전체 " + base2.length)}${chip("none", ty + "년에 아직 없음 " + n("none"))}${chip("have", ty + "년에도 있음 " + n("have"))}${n("added") ? chip("added", "가져옴 " + n("added")) : ""}</div></div>` + (show.slice(0, 300).map((x) => {
+        const r = x.r, ds = [...new Set(x.list.map((v) => md(v.date)))];
+        const when = r.noDay ? +r.date.slice(5, 7) + "월 중" : ds.slice(0, 4).join(", ") + (ds.length > 4 ? " 외 " + (ds.length - 4) + "번" : "");
+        return `<div class="ly-row" data-id="${r.id}"><div class="ly-day">${r.noDay ? "–" : +r.date.slice(8, 10) + "일"}</div><div class="ly-main"><b>${esc(r.title)}</b><div class="muted small">${[r.kind, when + (r.time ? " " + r.time : ""), r.place, r.who, r.submit, r.memo.slice(0, 60)].filter(Boolean).map(esc).join(" · ")}</div>${x.m ? `<div class="small ly-have">✓ ${ty}년에 있음: ${esc(x.m[1].title)} (${esc(x.m[0])} ${md(x.m[1].date || "0000-00-00")}${x.m[1].done ? " · 완료" : ""})</div>` : ""}</div><div class="row gap ly-act">${x.st === "added" ? '<span class="muted small">가져옴 ✓</span>' : x.st === "none" ? `<button class="btn sm" data-add title="${esc(r.nextTitle)} → ${ty}. ${md(r.next)}">＋ ${ty}년으로</button><button class="btn sm ghost" data-skip title="${ty}년에는 안 하는 일">해당 없음</button>` : x.st === "skip" ? '<button class="btn sm ghost" data-skip>해당 없음 취소</button>' : ""}</div></div>`;
+      }).join("") || '<p class="muted">해당하는 업무가 없어요.</p>') + (show.length > 300 ? `<p class="muted small">앞의 300건만 보여요. 찾기로 좁혀 보세요.</p>` : "") + (V.flt === "none" && none.length > 1 ? `<div class="row" style="margin-top:12px"><button class="btn" data-bulk>＋ ${none.length}건 모두 ${ty}년으로 가져오기</button></div>` : "");
+      const find = (b) => rows.find((x) => x.r.id === b.closest(".ly-row").dataset.id);
+      const again = () => {
+        rows = pick();
+        drawMonths();
+        drawDetail();
+      };
+      const take = (x) => {
+        const it = lyAdd(x.r);
+        x.list.forEach((r) => r.added = it.id);
+      };
+      $$("[data-f]", d).forEach((b) => b.onclick = () => {
+        V.flt = b.dataset.f;
+        drawDetail();
       });
-      $$("[data-skip]", box).forEach((b) => b.onclick = () => {
-        byId(b.closest(".ly-row").dataset.id).skip = 1;
+      $$("[data-add]", d).forEach((b) => b.onclick = () => {
+        const x = find(b);
+        take(x);
         save("lastyear");
-        renderLastYear(el);
+        toast("＋ " + x.r.nextTitle + " → " + ty + ". " + md(x.r.next));
+        again();
       });
-      const bulk = $("[data-bulk]", box);
+      $$("[data-skip]", d).forEach((b) => b.onclick = () => {
+        const x = find(b), on = x.st === "skip" ? 0 : 1;
+        x.list.forEach((r) => r.skip = on);
+        save("lastyear");
+        again();
+      });
+      const bulk = $("[data-bulk]", d);
       if (bulk) bulk.onclick = () => {
-        if (!confirm(show.length + "건을 올해 업무로 가져올까요?")) return;
-        show.forEach((x) => lyAdd(x.r));
-        toast("＋ " + show.length + "건을 올해 업무로 가져왔어요.");
-        renderLastYear(el);
+        if (!confirm(none.length + "건을 " + ty + "년 업무로 가져올까요?")) return;
+        none.forEach(take);
+        save("lastyear");
+        toast("＋ " + none.length + "건을 가져왔어요.");
+        again();
       };
     };
-    draw();
+    let qt = 0;
+    $("[data-q]", box).oninput = (e) => {
+      clearTimeout(qt);
+      qt = setTimeout(() => {
+        V.q = e.target.value.trim();
+        V.flt = "all";
+        drawMonths();
+        drawDetail();
+      }, 200);
+    };
+    const wh = $("[data-who]", box);
+    if (wh) wh.onchange = () => {
+      V.who = wh.value;
+      rows = pick();
+      drawMonths();
+      drawDetail();
+    };
+    drawMonths();
+    drawDetail();
   }
   var VIEWS = {
     home: { label: "홈", icon: "🏠", group: "", render: renderHome },

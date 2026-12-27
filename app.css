@@ -898,3 +898,23 @@ label.tw { cursor: pointer }
 .ly-main{flex:1;min-width:0}
 .ly-main>b{display:block;word-break:keep-all}
 .ly-have{color:var(--ok);margin-top:2px}
+.ly-help{margin:4px 0 12px;padding-left:18px;line-height:1.8}
+.ly-bar{margin-bottom:12px}
+[data-detail]>.row.between{margin-bottom:10px}
+.ly-bar [data-q]{flex:1;min-width:200px}
+.ly-bar select{width:auto}
+.ly-months{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:14px}
+.ly-month{display:flex;flex-direction:column;justify-content:flex-start;align-items:stretch;text-align:left;font:inherit;color:inherit;background:var(--card);border:1px solid var(--border);border-radius:12px;padding:12px 14px;min-height:132px;cursor:pointer;vertical-align:top}
+.ly-month:hover{border-color:var(--accent)}
+.ly-month.on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.ly-month.empty{opacity:.6}
+.ly-mh{display:flex;align-items:center;gap:6px;margin-bottom:6px}
+.ly-mh>b{font-size:16px}
+.ly-mh>.muted{margin-left:auto}
+.ly-tag{font-size:11px;padding:1px 7px;border-radius:9px;border:1px solid var(--border)}
+.ly-tag.now{background:var(--accent);border-color:var(--accent);color:#fff}
+.ly-month ul{list-style:none;margin:0;padding:0;font-size:13px;line-height:1.6}
+.ly-month li{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ly-day{flex:0 0 38px;font-weight:700;color:var(--accent)}
+.ly-act{flex:0 0 auto}
+@media (max-width:1000px){.ly-months{grid-template-columns:repeat(2,minmax(0,1fr))}}
