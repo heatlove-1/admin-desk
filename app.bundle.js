@@ -347,7 +347,7 @@
         sub: "Admin Desk",
         tagline: "교육행정 업무 데스크 · 행정직·관리직용",
         version: "1.3.1",
-        build: "1227.1730",
+        build: "1228.0945",
         // 묶을 때 날짜·시각이 들어갑니다(새 버전이 적용됐는지 확인용)
         credit: "Made by SmartVibe",
         maker: "SmartVibe",
@@ -10762,6 +10762,20 @@ function out(o) {
       return { ...x, m, mon: +x.r.date.slice(5, 7), st: added ? "added" : m ? "have" : skip ? "skip" : "none" };
     });
   }
+  // 파일 하나 불러오기 — [불러오기] 단추와 끌어 놓기가 함께 씀
+  async function lyOpen(f, el) {
+    if (/\.xls$/i.test(f.name)) return toast("옛 엑셀(.xls)은 읽지 못해요. 엑셀에서 열어 '다른 이름으로 저장 → .xlsx'로 바꾼 뒤 넣어 주세요.", 6e3);
+    const L = state.lastYear;
+    if (L && L.items && L.items.length && !confirm("지금 보고 있는 '" + (L.file || "작년 업무") + "' 대신 '" + f.name + "'을(를) 불러올까요?\n(이미 가져온 업무는 그대로 남아요)")) return;
+    try {
+      const r = await lyImport(f);
+      el._ly = null;
+      toast("📂 " + r.year + "년 업무 " + r.items.length + "건을 불러왔어요.");
+      renderLastYear(el);
+    } catch (e) {
+      toast(e.message, 5e3);
+    }
+  }
   function renderLastYear(el) {
     el.innerHTML = "";
     const L = state.lastYear, now = /* @__PURE__ */ new Date(), y = now.getFullYear(), cm = now.getMonth() + 1, has = !!(L && L.items && L.items.length);
@@ -10769,21 +10783,15 @@ function out(o) {
     const imp = `<button class="btn ${has ? "" : "primary"}" data-imp>📂 ${has ? "다른 엑셀 불러오기" : "전임자 업무 엑셀 불러오기"}</button>`;
     const exp = `<select class="inp sm" data-y style="width:auto">${[y, y - 1].map((v) => `<option value="${v}">${v}년</option>`).join("")}</select><button class="btn" data-exp>📥 내 업무 엑셀로 받기</button>`;
     const page = h(`<div class="page"><div class="page-head"><h2>🗂 작년 업무 참고</h2><p class="muted small">전임자(또는 내가) 작년에 <b>몇 월에 어떤 일을 했는지</b> 월별로 훑어보고, 필요한 일만 가져옵니다.</p></div>
-      ${has ? `<div class="card"><div class="row between wrap gap"><div class="small"><b>${esc(L.file || "")}</b> <span class="muted">· ${L.year}년 · ${L.items.length}건</span></div><div class="row gap wrap">${imp}<button class="btn ghost" data-clear>지우기</button>${exp}</div></div></div><div data-list></div>` : `<div class="card"><h3>불러올 수 있는 엑셀</h3><ul class="small ly-help"><li><b>업무관리시스템 문서 목록</b> — 등록일자(시행일·결재일)와 제목 칸이 있는 엑셀</li><li><b>인수인계용 업무표</b> — '월'과 '업무내용' 칸이 있는 표</li><li><b>AD에서 받은 엑셀</b> — 아래 [내 업무 엑셀로 받기]로 만든 파일</li></ul><div class="row gap wrap">${imp}${exp}</div><p class="muted small">파일 내용은 이 브라우저에만 저장됩니다. 옛 형식(.xls)은 엑셀에서 .xlsx로 다시 저장해 주세요.</p></div>`}</div>`);
+      ${has ? `<div class="card"><div class="row between wrap gap"><div class="small"><b>${esc(L.file || "")}</b> <span class="muted">· ${L.year}년 · ${L.items.length}건 · 다른 엑셀은 이 화면에 끌어다 놓아도 돼요</span></div><div class="row gap wrap">${imp}<button class="btn ghost" data-clear>지우기</button>${exp}</div></div></div><div data-list></div>` : `<div class="drop big" data-ly-drop style="margin-bottom:14px"><span class="drop-icon">📂</span><b>전임자 업무 엑셀을 여기에 끌어다 놓으세요</b><small>누르면 파일을 고를 수 있어요</small></div><div class="card"><h3>불러올 수 있는 엑셀</h3><ul class="small ly-help"><li><b>업무관리시스템 문서 목록</b> — 등록일자(시행일·결재일)와 제목 칸이 있는 엑셀</li><li><b>인수인계용 업무표</b> — '월'과 '업무내용' 칸이 있는 표</li><li><b>AD에서 받은 엑셀</b> — 아래 [내 업무 엑셀로 받기]로 만든 파일</li></ul><div class="row gap wrap">${imp}${exp}</div><p class="muted small">파일 내용은 이 브라우저에만 저장됩니다. 옛 형식(.xls)은 엑셀에서 .xlsx로 다시 저장해 주세요.</p></div>`}</div>`);
     el.appendChild(page);
     $("[data-exp]", page).onclick = () => lyExport($("[data-y]", page).value).catch((e) => toast("엑셀을 만들지 못했어요: " + e.message, 4e3));
     $("[data-imp]", page).onclick = async () => {
       const [f] = await pickFiles(".xlsx", false);
-      if (!f) return;
-      try {
-        const r = await lyImport(f);
-        el._ly = null;
-        toast("📂 " + r.year + "년 업무 " + r.items.length + "건을 불러왔어요.");
-        renderLastYear(el);
-      } catch (e) {
-        toast(e.message, 5e3);
-      }
+      if (f) lyOpen(f, el);
     };
+    const dz = $("[data-ly-drop]", page);
+    if (dz) dz.onclick = () => $("[data-imp]", page).click();
     if (!has) return;
     $("[data-clear]", page).onclick = () => {
       if (!confirm("불러온 작년 업무를 지울까요? (이미 가져온 업무는 그대로 남아요)")) return;
@@ -11037,6 +11045,7 @@ function out(o) {
     let dc = 0;
     const ov = h('<div id="dropOverlay"><div>📂 놓으면 무엇을 할지 고를 수 있어요<br><small>한글 용량 줄이기 · PDF 변환 · 합치기 · 공문 참고 자료</small></div></div>');
     document.body.appendChild(ov);
+    const ovBox = ov.firstElementChild, ovText = ovBox.innerHTML;
     let lastOver = 0, watch = null;
     const hide = () => {
       dc = 0;
@@ -11047,6 +11056,7 @@ function out(o) {
     window.addEventListener("dragenter", (e) => {
       if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files")) {
         dc++;
+        if (!ov.classList.contains("on")) ovBox.innerHTML = current === "lastyear" ? "🗂 놓으면 전임자 업무를 월별로 펼쳐요<br><small>엑셀(.xlsx) — 문서 목록 · 인수인계 업무표 · AD에서 받은 파일</small>" : ovText;
         ov.classList.add("on");
         lastOver = Date.now();
         if (!watch) watch = setInterval(() => {
@@ -11070,6 +11080,11 @@ function out(o) {
       const fs = Array.from(e.dataTransfer.files || []);
       if (fs.length) {
         e.preventDefault();
+        const xl = current === "lastyear" && !document.querySelector(".modal-back") && fs.find((f) => /\.xlsx?$/i.test(f.name));
+        if (xl) {
+          const pg = document.querySelector("[data-ly-drop], [data-months]"), host = pg && pg.closest(".page");
+          if (host) return void lyOpen(xl, host.parentElement);
+        }
         openFileActions(fs);
         return;
       }
