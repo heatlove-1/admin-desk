@@ -347,7 +347,7 @@
         sub: "Admin Desk",
         tagline: "교육행정 업무 데스크 · 행정직·관리직용",
         version: "1.3.1",
-        build: "1228.1040",
+        build: "1228.1100",
         // 묶을 때 날짜·시각이 들어갑니다(새 버전이 적용됐는지 확인용)
         credit: "Made by SmartVibe",
         maker: "SmartVibe",
@@ -2509,7 +2509,7 @@
     if (!out.trim()) throw new AIError(cand.finishReason === "SAFETY" ? "안전 정책으로 응답이 차단되었습니다." : "빈 응답입니다.", 0, "empty");
     return { text: out, finish: cand.finishReason || "", model };
   }
-  async function generate({ system = "", contents, json = false, schema = null, temperature, maxTokens, signal, onNote, timeoutMs, quick = false }) {
+  async function generate({ system = "", contents, json = false, schema = null, temperature, maxTokens, signal, onNote, timeoutMs, quick = false, check = null }) {
     if (!hasKey()) throw new AIError("Gemini API 키가 없습니다. [설정]에서 키를 넣거나, [요청문 복사]로 다른 AI 사이트를 이용하세요.", 0, "nokey");
     const chain = [];
     const lite = quick ? (state.settings.modelList || []).find((n) => /flash-lite/.test(n) && !/preview/.test(n)) || "gemini-3.5-flash-lite" : null;
@@ -2519,11 +2519,12 @@
       if (r && !chain.includes(r)) chain.push(r);
     }
     let last = null;
-    for (const model of quick ? chain.slice(0, 3) : chain) {
+    for (const model of quick ? chain.slice(0, 4) : chain) {
       for (let attempt = 0; attempt < (quick ? 2 : 3); attempt++) {
         try {
           if (onNote) onNote(model + (attempt ? " · 다시 시도 " + attempt : "") + " 호출 중…");
           const r = await callOnce(model, system, contents, { json, schema, temperature, maxTokens, timeoutMs, quick }, signal);
+          if (check && !check(r)) throw new AIError("AI 답을 읽지 못했습니다.", 0, "format");
           if (model !== resolveModel(state.settings.model)) {
             if (last && (last.code === 404 || last.code === 403)) {
               state.settings.model = model;
@@ -2536,8 +2537,10 @@
           return r;
         } catch (e) {
           last = e;
-          if (e.kind === "cancel" || e.kind === "timeout") throw e;
-          if (e.code === 400 || e.code === 401) throw e;
+          if (e.kind === "cancel" || e.kind === "timeout" && !quick) throw e;
+          if (e.kind === "timeout") break;   // 빠른 정리: 늦으면 다음 모델로
+          if (e.code === 401 || e.code === 400 && (!quick || /API 키/.test(e.message))) throw e;
+          if (e.code === 400) break;
           if (e.code === 404 || e.code === 403) break;
           if (e.code === 429 && /한도/.test(e.message)) break;
           if (e.kind === "net") {
@@ -2565,7 +2568,7 @@
         if (onNote) onNote("쓸 수 있는 모델을 찾는 중…");
         await autoPickModels();
         Promise.resolve().then(() => (init_store(), store_exports)).then((s) => s.save("settings"));
-        return await generate({ system, contents, json, schema, temperature, maxTokens, signal, onNote, timeoutMs, quick });
+        return await generate({ system, contents, json, schema, temperature, maxTokens, signal, onNote, timeoutMs, quick, check });
       } catch (e) {
         last = e;
       }
@@ -3583,6 +3586,36 @@
     return { kind, title: title || clip(t2, 40), body: t2, date, time, place, prio: guessPrio(t2) };
   }
 
+  // AI 없이도 글을 여러 건으로 나눔: 날짜가 있는 문장마다 마감/일정 한 건
+  function analyzeMany(text2) {
+    const t2 = String(text2 || "").trim(), base = analyze(t2), memo = keyLines(t2), out = [];
+    const DAY = "(?:20\\d{2}\\s*[.\\-/년]\\s*)?\\d{1,2}\\s*(?:[./]|월)\\s*\\d{1,2}\\s*(?:일|\\.)?|오늘|금일|내일|명일|모레|(?:이번|금|다음|차)\\s*주|[월화수목금토일]요일";
+    const hasDay = new RegExp(DAY), due = /까지|기한|마감|한\s*(?:제출|회신)/, meet = /일시|일정|개최|회의|협의회|연수|설명회|행사|워크숍|평가회|간담회|시상식|출장|참석|집합|면담/;
+    for (const ln of t2.split("\n").flatMap((l) => l.split(/(?<=[다요오함음됨임]\.)\s+|(?<=[!?])\s+/))) {
+      const s2 = ln.trim();
+      if (s2.length < 5 || !hasDay.test(s2) || /^\W*(?:관련|근거|문서번호|시행)/.test(s2)) continue;
+      const kind = due.test(s2) ? "마감" : meet.test(s2) ? "일정" : "";
+      if (!kind) continue;
+      const { date, time } = extractDates(s2);
+      if (!date || out.some((x) => x.date === date && x.kind === kind)) continue;
+      let title = compress(s2.replace(/^[^가-힣A-Za-z0-9]+/, "").replace(/^(?:제출\s*)?(?:기한|마감|일\s*시|일정|제출일)\s*(?:및\s*장소)?\s*[:：]\s*/, "").replace(new RegExp("(?:" + DAY + ")\\s*(?:\\([월화수목금토일]\\))?", "g"), " ").replace(/(?:오전|오후)?\s*\d{1,2}\s*(?::\s*\d{2}|시(?:\s*\d{1,2}\s*분)?)(?:\s*[~\-]\s*\d{1,2}:\d{2})?/g, " ").replace(/까지|부터/g, " "));
+      title = tidyTitle(title);
+      if (title.replace(/[^가-힣A-Za-z]/g, "").length < 5 || /^장소/.test(title)) title = base.title;
+      out.push({ kind, title: title.slice(0, 45), date, time: time || (kind === "마감" ? "18:00" : ""), place: kind === "일정" ? extractPlace(t2).replace(/^\d{1,2}\s*(?:분)?에\s*/, "") : "", prio: base.prio, memo });
+      if (out.length >= 6) break;
+    }
+    return out.length ? out : [{ ...base, title: (tidyTitle(base.title) || base.title).slice(0, 45), memo }];
+  }
+  // 말투를 걷어 제목답게
+  function tidyTitle(t2) {
+    return String(t2).replace(/^(?:안녕하세요[^,.!]*[,.!]?\s*)/, "").replace(/^(?:(?:그리고|또한|또|아울러|그럼|혹시|다름이\s*아니라|다름\s*아니라|참고로)[,\s]*)+/, "").replace(/^(?:에|에는|은|는)\s+/, "").replace(/^\S+(?:\s\S+){0,3}(?:실|관|청|장|홀|센터)에서\s+(?=\S+\s*\S*(?:회의|협의회|연수|설명회))/, "").replace(/\s*(?:이|가)\s*(?:있으니|있습니다|있어요|있으므로|예정이니).*$/, "").replace(/\s*(?:꼭\s*|한번\s*)?(?:좀\s*)?(?:해|하여|보내|알려)?\s*(?:주시기|주실\s*수|주세요|주시면|바랍니다|부탁).*$/, "").replace(/여부는\s/, "여부 ").replace(/\s{2,}/g, " ").replace(/[\s,.~·\-]+$/, "").trim();
+  }
+  // 본문에 넣을 핵심 줄(대상·장소·제출 방법·붙임 등)
+  function keyLines(t2) {
+    const seen = /* @__PURE__ */ new Set();
+    return String(t2 || "").split("\n").map((x) => x.replace(/^[\s\-·•○◦▪*※□■]+/, "").replace(/^(?:\d{1,2}|[가-하])\s*[.)]\s*/, "").trim()).filter((x) => /^(?:일\s*시|시간|장\s*소|대\s*상|기\s*한|제출|신청|방법|내용|준비물|주제|붙임|유의|참고|문의|담당)[^:：\n]{0,12}[:：]/.test(x) && !seen.has(x) && seen.add(x)).slice(0, 6).map((x) => "- " + clip(x, 90)).join("\n");
+  }
+
   // js/holidays.js
   init_store();
   init_util();
@@ -3832,7 +3865,7 @@
     const el = h('<div class="item p' + (PR[it.prio] ?? 2) + (it.done ? " done" : "") + (over ? " over" : "") + (kind === "메모" ? " memo" : "") + '"><div class="item-in"><button class="chk" title="완료">' + (it.done ? "✓" : "") + '</button><div class="item-main"><div class="item-title"></div><div class="item-meta"></div>' + (it.body && opt.body !== false ? '<div class="item-body"></div>' : "") + '<div class="thumbs"></div></div><div class="item-side">' + (dd ? '<span class="dd' + (over ? " red" : dd === "D-DAY" ? " today" : "") + '">' + dd + "</span>" : "") + (it.prio && it.prio !== "보통" && kind !== "메모" ? '<span class="pr">' + it.prio + "</span>" : "") + (!it.done && kind !== "메모" ? '<span class="snz-btns"><button class="btn xs" data-s1 title="내일로 미루기">내일</button><button class="btn xs" data-s7 title="1주 뒤로 미루기">+1주</button><button class="btn xs" data-sx title="날짜 골라 미루기">⋯</button></span>' : "") + '<button class="icon-btn" data-e title="고치기">✎</button><button class="icon-btn" data-d title="지우기">🗑</button></div></div></div>');
     $(".item-title", el).textContent = it.title || "(제목 없음)";
     $(".item-meta", el).textContent = [kind && opt.showKind ? kind : "", meta].filter(Boolean).join(" · ");
-    if (it.body && opt.body !== false) $(".item-body", el).textContent = clip(it.body, 160);
+    if (it.body && opt.body !== false) $(".item-body", el).textContent = clip(it.body.split("── 받은 글 ──")[0], 160);
     $(".chk", el).onclick = () => toggleDone(it, kind);
     $("[data-e]", el).onclick = () => editItem(kind, it);
     const tt = $(".item-title", el);
@@ -3981,7 +4014,8 @@
             end_date: { type: "STRING" },
             time: { type: "STRING" },
             place: { type: "STRING" },
-            prio: { type: "STRING", enum: PRIOS }
+            prio: { type: "STRING", enum: PRIOS },
+            memo: { type: "STRING" }
           },
           required: ["kind", "title"]
         }
@@ -3989,7 +4023,7 @@
     },
     required: ["items"]
   };
-  var AI_SYS = () => "너는 교육청·학교 행정 업무 비서다. 붙여넣은 공문·메신저 글에서 사용자가 챙겨야 할 것을 뽑는다. 마감: 제출·회신·보고 기한이 있는 일. 일정: 회의·행사·출장·연수처럼 그 시각에 가야 하는 일. 업무: 날짜 없는 할 일이나 준비할 일. 메모: 나머지 참고 내용. 오늘은 " + todayStr() + "(" + "일월화수목금토"[(/* @__PURE__ */ new Date()).getDay()] + `)이다. 날짜는 YYYY-MM-DD, 시간은 HH:MM(24시간). 연도가 없으면 가장 가까운 앞날로 본다. '관련: 부서-1234(2026. 9. 1.)' 같은 문서번호 속 날짜는 기한이 아니다. 제목은 25자 안팎의 명사형(예: 2027 운영계획 제출). 한 글에 할 일이 여러 개면 나눈다. 마감에 시간이 없으면 18:00. 없는 값은 빈 문자열. 긴급·필수·즉시 같은 말이 있으면 prio를 긴급/높음으로. 장소는 건물·방 이름만(날짜·시간 빼고). 참석 대상 명단·인사말·연락처는 항목으로 만들지 않는다.
+  var AI_SYS = () => "너는 교육청·학교 행정 업무 비서다. 붙여넣은 공문·메신저 글에서 사용자가 챙겨야 할 것을 뽑는다. 마감: 제출·회신·보고 기한이 있는 일. 일정: 회의·행사·출장·연수처럼 그 시각에 가야 하는 일. 업무: 날짜 없는 할 일이나 준비할 일. 메모: 나머지 참고 내용. 오늘은 " + todayStr() + "(" + "일월화수목금토"[(/* @__PURE__ */ new Date()).getDay()] + `)이다. 날짜는 YYYY-MM-DD, 시간은 HH:MM(24시간). 연도가 없으면 가장 가까운 앞날로 본다. '관련: 부서-1234(2026. 9. 1.)' 같은 문서번호 속 날짜는 기한이 아니다. 제목은 25자 안팎의 명사형(예: 2027 운영계획 제출). 한 글에 할 일이 여러 개면 나눈다. 마감에 시간이 없으면 18:00. 없는 값은 빈 문자열. 긴급·필수·즉시 같은 말이 있으면 prio를 긴급/높음으로. 장소는 건물·방 이름만(날짜·시간 빼고). 참석 대상 명단·인사말·연락처는 항목으로 만들지 않는다. memo에는 그 일을 할 때 꼭 필요한 내용만 1~4줄로 짧게 정리한다(대상, 제출 서식, 준비물, 유의 사항 등. 줄마다 "- "로 시작). 글을 통째로 옮기지 않는다. title·date·place에 이미 있는 내용은 되풀이하지 않는다. 결과는 {"items":[...]} JSON만 쓴다.
 [예시] 글: "* 일시 및 장소: 2026. 12. 8.(화) 10:00~15:00, 부산아시아드시티 1층 누리움홀 ** 10시까지 참석자 등록" → [{"kind":"일정","title":"하반기 시민감사관 워크숍","date":"2026-12-08","time":"10:00","end_date":"","place":"부산아시아드시티 1층 누리움홀","prio":"보통"}] / 글: "운영계획을 12. 18.(금)까지 업무관리시스템으로 제출, 붙임 서식 작성" → [{"kind":"마감","title":"운영계획 제출(업무관리시스템)","date":"2026-12-18","time":"18:00",...}]`;
   function rowEl(r) {
     const el = h(`<div class="pc-row"><input type="checkbox" class="pc-on" checked>
@@ -4001,6 +4035,8 @@
     $(".pc-p", el).value = r.place || "";
     if (r.time && !TIMES.includes(r.time)) $(".pc-tm", el).appendChild(h('<option selected value="' + esc(r.time) + '">' + esc(r.time) + "</option>"));
     el._end = r.end_date || "";
+    el._memo = r.memo || "";
+    if (el._memo) el.appendChild(h('<div class="pc-memo small muted">' + esc(el._memo) + "</div>"));
     return el;
   }
   // 공문에서 제출 방법·담당자·연락처 뽑기(없으면 빈 글)
@@ -4024,12 +4060,12 @@
   async function pasteClassify(text2) {
     text2 = String(text2 || "").trim();
     if (!text2) return;
-    const local = analyze(text2);
+    const local = analyzeMany(text2);
     const subInfo = submitInfo(text2);
     const useAI = hasKey();
-    let touched = false;
+    let touched = false, busy = false;
     const body = h(`<div class="pc">
-    <div class="pc-status small" data-st>${useAI ? "✨ AI가 정리하는 중…" : "규칙으로 읽은 결과입니다. 고친 뒤 [등록]을 누르세요."}</div>
+    <div class="pc-status small" data-st>${useAI ? "✨ AI가 정리하는 중…" : "⚠ 이 브라우저에는 AI 키가 없어서 AI 없이 나눈 결과입니다. 고친 뒤 [등록]을 누르세요."}</div>
     <div class="pc-list" data-list></div>
     <div class="row gap" style="margin:6px 0"><label class="small" style="flex:0 0 auto">제출·담당</label><input class="inp sm" data-sub style="flex:1" placeholder="제출 방법 · 담당자 · 연락처 (등록하는 항목에 함께 적어 둠)"></div>
     <div class="row gap"><button class="btn sm" data-add>＋ 줄 추가</button><span class="grow"></span><button class="btn sm" data-ai hidden>AI 결과로 바꾸기</button></div>
@@ -4043,7 +4079,7 @@
       rows2.forEach((r) => list2.appendChild(rowEl(r)));
       touched = false;
     };
-    fill([local]);
+    fill(local);
     list2.addEventListener("input", () => {
       touched = true;
     });
@@ -4059,6 +4095,10 @@
         label: "등록",
         kind: "primary",
         onClick: (b) => {
+          if (busy && !touched) {
+            toast("✨ AI가 아직 정리하고 있어요. 다 되면 눌러 주세요. 바로 넣으려면 [그만두고 이대로 등록]을 누르세요.", 4e3);
+            return false;
+          }
           const rows2 = $$(".pc-row", b).filter((r) => $(".pc-on", r).checked).map((r) => ({
             kind: $(".pc-k", r).value,
             title: $(".pc-t", r).value.trim(),
@@ -4067,6 +4107,7 @@
             place: $(".pc-p", r).value.trim(),
             prio: $(".pc-pr", r).value,
             end_date: r._end,
+            memo: r._memo || "",
             submit: ($("[data-sub]", b).value || "").trim()
           })).filter((r) => r.title);
           if (!rows2.length) {
@@ -4079,7 +4120,19 @@
     });
     const st = $("[data-st]", body);
     const runAI = () => {
+      busy = true;
       const table2 = {};
+      const readItems = (t3) => {
+        t3 = String(t3 || "").replace(/^\s*```(?:json)?|```\s*$/g, "").trim();
+        for (const c of [t3, t3.slice(t3.search(/[[{]/), Math.max(t3.lastIndexOf("}"), t3.lastIndexOf("]")) + 1)]) {
+          try {
+            const j = JSON.parse(c), a = Array.isArray(j) ? j : Array.isArray(j.items) ? j.items : j.title ? [j] : null;
+            if (a) return a.filter((x) => x && x.title);
+          } catch (e) {
+          }
+        }
+        return null;
+      };
       const ctl = new AbortController();
       const t0 = Date.now();
       let note = "Gemini에 보내는 중";
@@ -4096,21 +4149,17 @@
       const iv = setInterval(tick2, 1e3);
       tick2();
       const done = (html) => {
+        busy = false;
         clearInterval(iv);
         st.innerHTML = html;
         const re = $("[data-retry]", st);
         if (re) re.onclick = runAI;
       };
-      generate({ system: AI_SYS(), contents: [{ role: "user", parts: [textPart(maskKeep(text2.slice(0, 8e3), table2))] }], json: true, schema: AI_SCHEMA, temperature: 0.1, maxTokens: 4096, signal: ctl.signal, timeoutMs: 25e3, quick: true, onNote: (m) => {
+      generate({ system: AI_SYS(), contents: [{ role: "user", parts: [textPart(maskKeep(text2.slice(0, 8e3), table2))] }], json: true, schema: AI_SCHEMA, temperature: 0.1, maxTokens: 4096, signal: ctl.signal, timeoutMs: 15e3, quick: true, check: (r) => !!readItems(r.text), onNote: (m) => {
         note = m;
       } }).then((r) => {
-        let items = [];
-        try {
-          items = JSON.parse(r.text).items || [];
-        } catch (e) {
-          items = [];
-        }
-        items = items.filter((x) => x && x.title).map((x) => ({ ...x, title: unmask(x.title, table2), place: unmask(x.place || "", table2), date: /^\d{4}-\d{2}-\d{2}$/.test(x.date || "") ? x.date : "", time: /^\d{2}:\d{2}$/.test(x.time || "") ? x.time : "" }));
+        let items = readItems(r.text) || [];
+        items = items.map((x) => ({ ...x, kind: ["마감", "일정", "업무", "메모"].includes(x.kind) ? x.kind : "업무", title: unmask(x.title, table2), memo: unmask(x.memo || "", table2).slice(0, 600), place: unmask(x.place || "", table2), date: /^\d{4}-\d{2}-\d{2}$/.test(x.date || "") ? x.date : "", time: /^\d{2}:\d{2}$/.test(x.time || "") ? x.time : "" }));
         if (!body.isConnected) return;
         const sec = Math.round((Date.now() - t0) / 1e3);
         if (!items.length) return done('AI가 뽑을 항목을 찾지 못해 규칙으로 읽은 결과를 그대로 둡니다. <button class="btn xs" data-retry>다시 시도</button>');
@@ -4127,13 +4176,13 @@
         } else apply();
       }).catch((e) => {
         if (!body.isConnected) return;
-        done((e.kind === "cancel" ? "⏹ AI 정리를 그만뒀습니다." : "⚠ AI 정리 실패: " + esc(e.message)) + ' 규칙으로 읽은 결과로 등록할 수 있습니다. <button class="btn xs" data-retry>다시 시도</button>');
+        done((e.kind === "cancel" ? "⏹ AI 정리를 그만뒀습니다." : "⚠ AI 정리 실패: " + esc(e.message)) + ' AI 없이 나눈 결과예요. 고친 뒤 등록하거나 <button class="btn xs" data-retry>다시 시도</button>');
       });
     };
     if (useAI) runAI();
     const rows = await result;
     if (!rows) return;
-    for (const r of rows) addItem(r.kind, { ...r, time: r.time || (r.kind === "마감" && r.date ? "18:00" : ""), body: text2 });
+    for (const r of rows) addItem(r.kind, { ...r, time: r.time || (r.kind === "마감" && r.date ? "18:00" : ""), memo: void 0, body: r.memo ? r.memo + "\n\n── 받은 글 ──\n" + text2 : text2 });
     toast(rows.length + "건 등록했습니다: " + rows.map((r) => r.kind).join("·"));
   }
   var eduDraw = null;
