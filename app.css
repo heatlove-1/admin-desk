@@ -932,3 +932,5 @@ label.tw { cursor: pointer }
 .dt-raw{margin-top:12px;border-top:1px dashed var(--line,#d8dde8);padding-top:8px}
 .dt-raw summary{cursor:pointer;font-weight:600}
 .dt-raw>div{margin-top:8px;white-space:pre-wrap;opacity:.85}
+.new-build{position:fixed;left:50%;top:64px;transform:translateX(-50%);z-index:9000;background:#fff7d6;color:#3b2f00;border:1px solid #e9c94a;border-radius:12px;padding:10px 16px;box-shadow:0 8px 24px #0003;max-width:92vw}
+.new-build .btn{margin-left:8px}

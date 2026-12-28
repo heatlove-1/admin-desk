@@ -347,7 +347,7 @@
         sub: "Admin Desk",
         tagline: "교육행정 업무 데스크 · 행정직·관리직용",
         version: "1.3.1",
-        build: "1228.1130",
+        build: "1228.1150",
         // 묶을 때 날짜·시각이 들어갑니다(새 버전이 적용됐는지 확인용)
         credit: "Made by SmartVibe",
         maker: "SmartVibe",
@@ -3916,8 +3916,8 @@
       wide: true,
       buttons: [
         ...it.body ? [{ label: "내용 복사", onClick: async () => {
-          await copyText(it.body);
-          toast("복사했습니다.");
+          await copyText(splitBody(it.body).memo);
+          toast("핵심 내용을 복사했습니다.");
           return false;
         } }] : [],
         ...live2 ? [{ label: "내일로", value: "s1" }, { label: "+1주", value: "s7" }] : [],
@@ -4020,6 +4020,7 @@
   function editItem(kind, it, preset) {
     const isNew = !it;
     const v = it || { title: "", body: "", date: "", time: "", end_date: "", place: "", prio: "보통", repeat: "", ...preset || {} };
+    const sp = isNew ? { memo: v.body || "", raw: "" } : splitBody(v.body);
     const body = h(`<div class="form">
     <div class="row gap"><label class="lbl inline">종류</label><select class="inp" data-k>${["마감", "일정", "업무", "메모"].map((k) => "<option" + (k === kind ? " selected" : "") + ">" + k + "</option>").join("")}</select>
     <label class="lbl inline">중요도</label><select class="inp" data-prio>${prioOpts(v.prio || "보통")}</select></div>
@@ -4028,13 +4029,14 @@
     <div class="two"><div><label class="lbl">종료일(기간 일정)</label><input type="date" class="inp" data-end></div><div><label class="lbl">반복</label><select class="inp" data-rep>${["", "매일", "매주", "매월", "매년"].map((r) => "<option" + (r === (v.repeat || "") ? " selected" : "") + ' value="' + r + '">' + (r || "반복 없음") + "</option>").join("")}</select></div></div>
     <label class="lbl">장소</label><input class="inp" data-place>
     <label class="lbl">내용</label><textarea class="inp" rows="6" data-body></textarea>
+    ${sp.raw ? '<details class="dt-raw small"><summary>📄 받은 글 전체 보기</summary><div>' + esc(sp.raw) + "</div></details>" : ""}
     ${isNew ? '<label class="small"><input type="checkbox" data-alsodl> 일정이면 같은 날 마감도 함께 만들기</label>' : ""}
   </div>`);
     $("[data-title]", body).value = v.title || "";
     $("[data-date]", body).value = v.date || "";
     $("[data-end]", body).value = v.end_date || "";
     $("[data-place]", body).value = v.place || "";
-    $("[data-body]", body).value = v.body || "";
+    $("[data-body]", body).value = sp.memo;
     return openModal({
       title: isNew ? "새 항목" : "고치기",
       body,
@@ -4046,7 +4048,7 @@
           const k2 = $("[data-k]", b).value;
           const data = {
             title: $("[data-title]", b).value.trim() || clip(firstLine($("[data-body]", b).value), 50),
-            body: $("[data-body]", b).value,
+            body: $("[data-body]", b).value + (sp.raw ? "\n\n" + RAW_MARK + "\n" + sp.raw : ""),
             date: $("[data-date]", b).value,
             time: $("[data-time]", b).value,
             end_date: $("[data-end]", b).value,
@@ -4153,7 +4155,7 @@
     <div class="pc-list" data-list></div>
     <div class="row gap" style="margin:6px 0"><label class="small" style="flex:0 0 auto">제출·담당</label><input class="inp sm" data-sub style="flex:1" placeholder="제출 방법 · 담당자 · 연락처 (등록하는 항목에 함께 적어 둠)"></div>
     <div class="row gap"><button class="btn sm" data-add>＋ 줄 추가</button><span class="grow"></span><button class="btn sm" data-ai hidden>AI 결과로 바꾸기</button></div>
-    <details class="small"><summary>붙여넣은 글 보기</summary><pre class="pre scroll small">${esc(text2)}</pre></details>
+    <div class="muted small" style="text-align:right">빌드 ${APP.build}</div><details class="small"><summary>붙여넣은 글 보기</summary><pre class="pre scroll small">${esc(text2)}</pre></details>
     ${useAI ? "" : '<p class="muted small">💡 [설정 → AI]에 Gemini API 키를 넣으면 붙여 넣자마자 AI가 여러 건으로 나눠 정리해 줍니다.</p>'}
   </div>`);
     const list2 = $("[data-list]", body);
@@ -4667,7 +4669,7 @@
     el.innerHTML = "";
     const page = h(`<div class="page"><div class="page-head"><h2>📝 메모</h2></div>
     <div class="card"><input class="inp" data-t placeholder="제목 (비우면 첫 줄)"><textarea class="inp" rows="4" data-b placeholder="메모 내용 · 이미지는 Ctrl+V 또는 끌어 놓기"></textarea>
-      <div class="thumbs" data-th></div><div class="row gap"><button class="btn sm" data-img>🖼 이미지</button><span class="grow"></span><button class="btn primary" data-add>저장</button></div></div>
+      <div class="thumbs" data-th></div><div class="row gap"><button class="btn sm" data-img>🖼 이미지</button><span class="grow"></span><button class="btn" data-sort title="받은 메시지·공문을 마감·일정·업무로 나눠 등록">✨ 일정·마감으로 정리</button><button class="btn primary" data-add>그대로 메모 저장</button></div></div>
     <div class="row gap filt"><input class="inp" data-q placeholder="검색"></div><div data-list class="memo-grid"></div></div>`);
     el.appendChild(page);
     const th = $("[data-th]", page);
@@ -4707,6 +4709,11 @@
       }
     });
     $("[data-img]", page).onclick = async () => addImgs(await pickFiles("image/*"));
+    $("[data-sort]", page).onclick = () => {
+      if (!b.value.trim()) return toast("정리할 글을 먼저 넣어 주세요.");
+      pasteClassify(b.value);
+      b.value = "";
+    };
     $("[data-add]", page).onclick = () => {
       const body = b.value.trim();
       const title = $("[data-t]", page).value.trim() || clip(firstLine(body), 50) || (memoImgs.length ? "사진 메모 " + memoImgs.length + "장" : "");
@@ -11275,7 +11282,7 @@ function out(o) {
         return;
       }
       const t2 = e.target;
-      if (t2 && (t2.tagName === "INPUT" || t2.tagName === "TEXTAREA" || t2.isContentEditable)) return;
+      if (t2 && (t2.tagName === "INPUT" || t2.tagName === "TEXTAREA" || t2.isContentEditable) && !(t2.matches && t2.matches("[data-paste]"))) return;
       e.preventDefault();
       const txt = e.dataTransfer.getData("text/plain");
       if (txt && txt.trim().length > 2 && !document.querySelector(".modal-back")) pasteClassify(txt);
@@ -11406,6 +11413,23 @@ function out(o) {
   window.addEventListener("beforeinstallprompt", (e) => {
     e.preventDefault();
     window.__installPrompt = e;
+  });
+  // 켜 둔 화면이 예전 버전이면 알려 줌
+  async function checkNewBuild() {
+    if (!location.protocol.startsWith("http") || document.querySelector(".new-build")) return;
+    try {
+      const t = await (await fetch("index.html?t=" + Date.now(), { cache: "no-store" })).text();
+      const m = /app\.bundle\.js\?v=([\d.]+)/.exec(t);
+      if (!m || m[1] === APP.build) return;
+      const bar = h('<div class="new-build"><b>✨ AD 새 버전이 나왔어요.</b> 지금 화면은 예전 버전이에요. <button class="btn sm primary">새로고침</button></div>');
+      $("button", bar).onclick = () => location.reload();
+      document.body.appendChild(bar);
+    } catch (e) {
+    }
+  }
+  setInterval(checkNewBuild, 5 * 6e4);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") checkNewBuild();
   });
   if ("serviceWorker" in navigator && location.protocol.startsWith("http")) navigator.serviceWorker.register("sw.js").catch(() => {
   });
