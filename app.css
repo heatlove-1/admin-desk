@@ -919,3 +919,9 @@ label.tw { cursor: pointer }
 .ly-act{flex:0 0 auto}
 @media (max-width:1000px){.ly-months{grid-template-columns:repeat(2,minmax(0,1fr))}}
 #dropOverlay>div{background:var(--card);padding:22px 34px;border-radius:16px;box-shadow:0 12px 40px rgba(0,0,0,.18);text-align:center}
+.ly-info{display:flex;flex-wrap:wrap;gap:2px 14px;font-size:13px;margin-top:3px}
+.ly-f i{font-style:normal;color:var(--sub);margin-right:5px}
+.ly-to{flex:1 1 100%;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+.ly-to.open{white-space:normal;word-break:keep-all}
+.ly-same{margin-top:4px}
+.ly-same summary{cursor:pointer;color:var(--accent)}
