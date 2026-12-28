@@ -925,3 +925,4 @@ label.tw { cursor: pointer }
 .ly-to.open{white-space:normal;word-break:keep-all}
 .ly-same{margin-top:4px}
 .ly-same summary{cursor:pointer;color:var(--accent)}
+.ly-mh>b small{font-size:12px;font-weight:600;color:var(--sub)}
