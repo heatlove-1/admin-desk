@@ -347,7 +347,7 @@
         sub: "Admin Desk",
         tagline: "교육행정 업무 데스크 · 행정직·관리직용",
         version: "1.3.1",
-        build: "1228.1010",
+        build: "1228.1030",
         // 묶을 때 날짜·시각이 들어갑니다(새 버전이 적용됐는지 확인용)
         credit: "Made by SmartVibe",
         maker: "SmartVibe",
@@ -10718,7 +10718,8 @@ function out(o) {
             noDay = true;
           }
         }
-        const reg = (at(r, C.date).match(/\s(\d{1,2}):(\d{2})/) || []).slice(1).map((v) => v.padStart(2, "0")).join(":");
+        const rawD = at(r, C.date), fr = /^[34]\d{4}\.\d+$/.test(rawD) ? Math.round(+rawD % 1 * 1440) % 1440 : -1;
+        const reg = fr >= 0 ? pad(Math.floor(fr / 60)) + ":" + pad(fr % 60) : (rawD.match(/\s(\d{1,2}):(\d{2})/) || []).slice(1).map((v) => v.padStart(2, "0")).join(":");
         const cell = at(r, C.title);
         if (!cell || !date) continue;
         // 월별 표는 한 칸에 여러 줄로 적은 업무를 하나씩 나눔
@@ -10737,6 +10738,15 @@ function out(o) {
     const shift = Math.max(1, cy + (now.getMonth() === 11 ? 1 : 0) - year);   // 12월에는 내년 준비로 봄(화면에서 바꿀 수 있음)
     items.sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
     items.forEach((x, i) => x.id = "ly" + i);
+    // 같은 자료를 다시 넣으면 '가져옴·해당 없음' 표시를 이어받음
+    const prev = new Map((state.lastYear && state.lastYear.items || []).filter((x) => x.added || x.skip).map((x) => [x.date + "|" + x.title, x]));
+    for (const x of items) {
+      const o = prev.get(x.date + "|" + x.title);
+      if (o) {
+        if (o.added) x.added = o.added;
+        if (o.skip) x.skip = o.skip;
+      }
+    }
     lyTarget(items, year + shift);
     state.lastYear = { year, shift, file: file.name, at: Date.now(), items };
     save("lastyear");
@@ -10772,7 +10782,7 @@ function out(o) {
   async function lyOpen(f, el) {
     if (/\.xls$/i.test(f.name)) return toast("옛 엑셀(.xls)은 읽지 못해요. 엑셀에서 열어 '다른 이름으로 저장 → .xlsx'로 바꾼 뒤 넣어 주세요.", 6e3);
     const L = state.lastYear;
-    if (L && L.items && L.items.length && !confirm("지금 보고 있는 '" + (L.file || "작년 업무") + "' 대신 '" + f.name + "'을(를) 불러올까요?\n(이미 가져온 업무는 그대로 남아요)")) return;
+    if (L && L.items && L.items.length && L.file !== f.name && !confirm("지금 보고 있는 '" + (L.file || "작년 업무") + "' 대신 '" + f.name + "'을(를) 불러올까요?\n(이미 가져온 업무는 그대로 남아요)")) return;
     try {
       const r = await lyImport(f);
       el._ly = null;
@@ -10808,7 +10818,7 @@ function out(o) {
     const imp = `<button class="btn ${has ? "" : "primary"}" data-imp>📂 ${has ? "다른 엑셀 불러오기" : "전임자 업무 엑셀 불러오기"}</button>`;
     const exp = `<select class="inp sm" data-y style="width:auto">${[y, y - 1].map((v) => `<option value="${v}">${v}년</option>`).join("")}</select><button class="btn" data-exp>📥 내 업무 엑셀로 받기</button>`;
     const page = h(`<div class="page"><div class="page-head"><h2>🗂 작년 업무 참고</h2><p class="muted small">전임자(또는 내가) 작년에 <b>몇 월에 어떤 일을 했는지</b> 월별로 훑어보고, 필요한 일만 가져옵니다.</p></div>
-      ${has ? `<div class="card"><div class="row between wrap gap"><div class="small"><b>${esc(L.file || "")}</b> <span class="muted">· ${lySpan(L.items)} · ${L.items.length}건 · 다른 엑셀은 이 화면에 끌어다 놓아도 돼요</span></div><div class="row gap wrap"><label class="row gap small">가져올 해 <select class="inp sm" data-ty style="width:auto">${[.../* @__PURE__ */ new Set([y, y + 1, ty])].sort().map((v) => `<option value="${v}" ${v === ty ? "selected" : ""}>${v}년</option>`).join("")}</select></label>${imp}<button class="btn ghost" data-clear>지우기</button>${exp}</div></div></div>${L.items.some((r) => r.reg === void 0) ? '<div class="card small">이 자료는 예전 방식으로 불러온 거예요. <b>같은 엑셀을 한 번 더 끌어다 놓으면</b> 결재권자와 수신(발신)자까지 보여요.</div>' : ""}<div data-list></div>` : `<div class="drop big" data-ly-drop style="margin-bottom:14px"><span class="drop-icon">📂</span><b>전임자 업무 엑셀을 여기에 끌어다 놓으세요</b><small>누르면 파일을 고를 수 있어요</small></div><div class="card"><h3>불러올 수 있는 엑셀</h3><ul class="small ly-help"><li><b>업무관리시스템 문서 목록</b> — 제목 · 결재권자 · 등록일자 · 수신(발신)자 칸이 있는 엑셀</li><li><b>인수인계용 업무표</b> — '월'과 '업무내용' 칸이 있는 표</li><li><b>AD에서 받은 엑셀</b> — 아래 [내 업무 엑셀로 받기]로 만든 파일</li></ul><div class="row gap wrap">${imp}${exp}</div><p class="muted small">파일 내용은 이 브라우저에만 저장됩니다. 옛 형식(.xls)은 엑셀에서 .xlsx로 다시 저장해 주세요.</p></div>`}</div>`);
+      ${has ? `<div class="card"><div class="row between wrap gap"><div class="small"><b>${esc(L.file || "")}</b> <span class="muted">· ${lySpan(L.items)} · ${L.items.length}건 · 다른 엑셀은 이 화면에 끌어다 놓아도 돼요</span></div><div class="row gap wrap"><label class="row gap small">가져올 해 <select class="inp sm" data-ty style="width:auto">${[.../* @__PURE__ */ new Set([y, y + 1, ty])].sort().map((v) => `<option value="${v}" ${v === ty ? "selected" : ""}>${v}년</option>`).join("")}</select></label>${imp}<button class="btn ghost" data-clear>지우기</button>${exp}</div></div></div><div data-list></div>` : `<div class="drop big" data-ly-drop style="margin-bottom:14px"><span class="drop-icon">📂</span><b>전임자 업무 엑셀을 여기에 끌어다 놓으세요</b><small>누르면 파일을 고를 수 있어요</small></div><div class="card"><h3>불러올 수 있는 엑셀</h3><ul class="small ly-help"><li><b>업무관리시스템 문서 목록</b> — 제목 · 결재권자 · 등록일자 · 수신(발신)자 칸이 있는 엑셀</li><li><b>인수인계용 업무표</b> — '월'과 '업무내용' 칸이 있는 표</li><li><b>AD에서 받은 엑셀</b> — 아래 [내 업무 엑셀로 받기]로 만든 파일</li></ul><div class="row gap wrap">${imp}${exp}</div><p class="muted small">파일 내용은 이 브라우저에만 저장됩니다. 옛 형식(.xls)은 엑셀에서 .xlsx로 다시 저장해 주세요.</p></div>`}</div>`);
     el.appendChild(page);
     $("[data-exp]", page).onclick = () => lyExport($("[data-y]", page).value).catch((e) => toast("엑셀을 만들지 못했어요: " + e.message, 4e3));
     $("[data-imp]", page).onclick = async () => {
@@ -10862,12 +10872,14 @@ function out(o) {
       const show = base2.filter((x) => V.flt === "all" || x.st === V.flt);
       const chip = (k, label) => `<button class="btn sm ${V.flt === k ? "primary" : ""}" data-f="${k}">${label}</button>`;
       const none = show.filter((x) => x.st === "none");
-      d.innerHTML = `<div class="row between wrap gap"><h3 style="margin:0">${q ? "‘" + esc(V.q) + "’ 찾은 결과" : `${V.mon.slice(0, 4)}년 ${+V.mon.slice(5)}월에 한 일`} <small class="muted">${base2.length}건</small></h3><div class="row gap wrap">${chip("all", "전체 " + base2.length)}${chip("none", "아직 없음 " + n("none"))}${chip("have", "이미 있음 " + n("have"))}${n("added") ? chip("added", "가져옴 " + n("added")) : ""}</div></div>` + (show.slice(0, 300).map((x) => {
+      const old = L.items.some((r) => r.reg === void 0);
+      d.innerHTML = (old ? '<div class="ly-old"><div><b>결재권자·수신(발신)자가 빠져 있어요.</b> 예전에 읽은 자료라 그래요. 같은 엑셀을 한 번만 다시 넣어 주세요.</div><button class="btn primary" data-again>📂 엑셀 다시 넣기</button></div>' : "") + `<div class="row between wrap gap"><h3 style="margin:0">${q ? "‘" + esc(V.q) + "’ 찾은 결과" : `${V.mon.slice(0, 4)}년 ${+V.mon.slice(5)}월에 한 일`} <small class="muted">${base2.length}건</small></h3><div class="row gap wrap">${chip("all", "전체 " + base2.length)}${chip("none", "아직 없음 " + n("none"))}${chip("have", "이미 있음 " + n("have"))}${n("added") ? chip("added", "가져옴 " + n("added")) : ""}</div></div>` + (show.slice(0, 300).map((x) => {
         const r = x.r, dt = (v) => v.noDay ? v.date.slice(0, 4) + "년 " + +v.date.slice(5, 7) + "월 중" : v.date.slice(0, 4) + ". " + md(v.date) + (v.reg || v.time ? " " + (v.reg || v.time) : "");
         const fld = (n, v, c = "") => v ? `<span class="ly-f ${c}"><i>${n}</i>${esc(v)}</span>` : "";
         const info = (v) => fld(v.reg ? "등록일자" : "날짜", dt(v)) + fld("결재권자", v.appr) + fld("담당", v.who) + fld("장소", v.place) + fld("제출", v.submit) + fld("비고", (v.memo || "").slice(0, 80)) + fld("수신(발신)", v.to, "ly-to");
         return `<div class="ly-row" data-id="${r.id}"><div class="ly-day">${r.noDay ? "–" : +r.date.slice(8, 10) + "일"}</div><div class="ly-main"><b>${esc(r.title)}</b><div class="ly-info">${info(r)}</div>${x.list.length > 1 ? `<details class="small ly-same"><summary>같은 제목 ${x.list.length - 1}건 더</summary>${x.list.slice(1).map((v) => `<div class="ly-info">${info(v)}</div>`).join("")}</details>` : ""}${x.m ? `<div class="small ly-have">✓ 내 업무에 있음: ${esc(x.m[1].title)} (${esc(x.m[0])}${x.m[1].date ? " " + x.m[1].date.slice(0, 4) + ". " + md(x.m[1].date) : ""}${x.m[1].done ? " · 완료" : ""})</div>` : ""}</div><div class="row gap ly-act">${x.st === "added" ? '<span class="muted small">가져옴 ✓</span>' : x.st === "none" ? `<button class="btn sm" data-add title="${esc(r.nextTitle)} → ${ty}. ${md(r.next)}">＋ ${ty}년으로</button><button class="btn sm ghost" data-skip title="${ty}년에는 안 하는 일">해당 없음</button>` : x.st === "skip" ? '<button class="btn sm ghost" data-skip>해당 없음 취소</button>' : ""}</div></div>`;
       }).join("") || '<p class="muted">해당하는 업무가 없어요.</p>') + (show.length > 300 ? `<p class="muted small">앞의 300건만 보여요. 찾기로 좁혀 보세요.</p>` : "") + (V.flt === "none" && none.length > 1 ? `<div class="row" style="margin-top:12px"><button class="btn" data-bulk>＋ ${none.length}건 모두 ${ty}년으로 가져오기</button></div>` : "");
+      if (old) $("[data-again]", d).onclick = () => $("[data-imp]", page).click();
       const find = (b) => rows.find((x) => x.r.id === b.closest(".ly-row").dataset.id);
       const again = () => {
         rows = pick();

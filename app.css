@@ -926,3 +926,4 @@ label.tw { cursor: pointer }
 .ly-same{margin-top:4px}
 .ly-same summary{cursor:pointer;color:var(--accent)}
 .ly-mh>b small{font-size:12px;font-weight:600;color:var(--sub)}
+.ly-old{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:12px 14px;margin-bottom:14px;border:1px solid var(--accent);border-radius:10px;background:var(--soft)}
