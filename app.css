@@ -918,3 +918,4 @@ label.tw { cursor: pointer }
 .ly-day{flex:0 0 38px;font-weight:700;color:var(--accent)}
 .ly-act{flex:0 0 auto}
 @media (max-width:1000px){.ly-months{grid-template-columns:repeat(2,minmax(0,1fr))}}
+#dropOverlay>div{background:var(--card);padding:22px 34px;border-radius:16px;box-shadow:0 12px 40px rgba(0,0,0,.18);text-align:center}
