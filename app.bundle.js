@@ -347,7 +347,7 @@
         sub: "Admin Desk",
         tagline: "교육행정 업무 데스크 · 행정직·관리직용",
         version: "1.3.1",
-        build: "1228.1150",
+        build: "1228.1250",
         // 묶을 때 날짜·시각이 들어갑니다(새 버전이 적용됐는지 확인용)
         credit: "Made by SmartVibe",
         maker: "SmartVibe",
@@ -3486,7 +3486,24 @@
     }
     return out;
   }
+  // '2027. 2. 3.(수) ~ 2. 5.(금)'의 끝나는 날
+  function rangeEnd(text2, date) {
+    const re = /(\d{4})\s*[.\-/년]\s*(\d{1,2})\s*[.\-/월]\s*(\d{1,2})\s*[.일]?\s*(?:\([월화수목금토일]\))?\s*[~∼～\-–]\s*(?:(\d{4})\s*[.\-/년]\s*)?(?:(\d{1,2})\s*[.\-/월]\s*)?(\d{1,2})\s*[.일(]/g;
+    let m;
+    while (m = re.exec(String(text2 || ""))) {
+      const a = mkDate(+m[1], +m[2], +m[3]), b = mkDate(+(m[4] || m[1]), +(m[5] || m[2]), +m[6]);
+      if (a && b && ymd(a) === date && b > a) return ymd(b);
+    }
+    return "";
+  }
+  function fillEnd(items, text2) {
+    return items.map((x) => {
+      const ok = /^\d{4}-\d{2}-\d{2}$/.test(x.end_date || "") && x.end_date > x.date;
+      return { ...x, end_date: x.kind !== "일정" || !x.date ? "" : ok ? x.end_date : rangeEnd(text2, x.date) };
+    });
+  }
   function applyYearFix(items, text2) {
+    items = fillEnd(items, text2);
     const fx = yearFixes(text2);
     return items.map((x) => {
       const f = fx.find((y) => y.wrong === x.date || y.right === x.date);
@@ -4114,13 +4131,16 @@
   function rowEl(r) {
     const el = h(`<div class="pc-row"><input type="checkbox" class="pc-on" checked>
     <select class="inp sm pc-k">${["마감", "일정", "업무", "메모"].map((k) => "<option" + (k === r.kind ? " selected" : "") + ">" + k + "</option>").join("")}</select>
-    <input class="inp sm pc-t" placeholder="제목"><input type="date" class="inp sm pc-d"><select class="inp sm pc-tm">${timeOpts(r.time || "")}</select>
+    <input class="inp sm pc-t" placeholder="제목"><input type="date" class="inp sm pc-d"><span class="pc-to">~</span><input type="date" class="inp sm pc-e" title="끝나는 날"><select class="inp sm pc-tm">${timeOpts(r.time || "")}</select>
     <input class="inp sm pc-p" placeholder="장소"><select class="inp sm pc-pr">${prioOpts(r.prio || "보통")}</select></div>`);
     $(".pc-t", el).value = r.title || "";
     $(".pc-d", el).value = r.date || "";
     $(".pc-p", el).value = r.place || "";
     if (r.time && !TIMES.includes(r.time)) $(".pc-tm", el).appendChild(h('<option selected value="' + esc(r.time) + '">' + esc(r.time) + "</option>"));
-    el._end = r.end_date || "";
+    $(".pc-e", el).value = r.end_date || "";
+    const showEnd = () => el.classList.toggle("one-day", $(".pc-k", el).value !== "일정" && !$(".pc-e", el).value);
+    $(".pc-k", el).addEventListener("change", showEnd);
+    showEnd();
     el._memo = r.memo || "";
     if (el._memo) el.appendChild(h('<div class="pc-memo small muted">' + esc(el._memo) + "</div>"));
     return el;
@@ -4192,7 +4212,7 @@
             time: $(".pc-tm", r).value,
             place: $(".pc-p", r).value.trim(),
             prio: $(".pc-pr", r).value,
-            end_date: r._end,
+            end_date: $(".pc-e", r).value > $(".pc-d", r).value ? $(".pc-e", r).value : "",
             memo: r._memo || "",
             submit: ($("[data-sub]", b).value || "").trim()
           })).filter((r) => r.title);
