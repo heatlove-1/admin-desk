@@ -347,7 +347,7 @@
         sub: "Admin Desk",
         tagline: "교육행정 업무 데스크 · 행정직·관리직용",
         version: "1.3.1",
-        build: "1228.1100",
+        build: "1228.1130",
         // 묶을 때 날짜·시각이 들어갑니다(새 버전이 적용됐는지 확인용)
         credit: "Made by SmartVibe",
         maker: "SmartVibe",
@@ -3404,8 +3404,10 @@
     let m;
     const re1 = /(\d{4})\s*[.\-/년]\s*(\d{1,2})\s*[.\-/월]\s*(\d{1,2})\s*일?/g;
     while (m = re1.exec(masked)) {
-      const d = mkDate(+m[1], +m[2], +m[3]);
+      let d = mkDate(+m[1], +m[2], +m[3]);
       if (!d) continue;
+      const fx = fixYear(m[0], masked.slice(re1.lastIndex, re1.lastIndex + 8));
+      if (fx) d = parseDate(fx.right);
       let sc = 50;
       if (dueHint(masked.slice(re1.lastIndex, re1.lastIndex + 14), masked.slice(Math.max(0, m.index - 14), m.index))) sc += 60;
       add(d, sc, m.index);
@@ -3461,6 +3463,55 @@
     if (!cands.length) return { date: "", time: tm };
     cands.sort((a, b) => b.score - a.score || a.pos - b.pos);
     return { date: ymd(cands[0].d), time: tm };
+  }
+  // '2026.2.12.(금)'처럼 요일이 그해와 안 맞고 앞뒤 해와 맞으면 연도 오타로 봄
+  function fixYear(ds, tail) {
+    const a = /(\d{4})\D+(\d{1,2})\D+(\d{1,2})/.exec(ds), w = /^\s*\.?\s*\(\s*([월화수목금토일])\s*\)/.exec(tail || "");
+    if (!a || !w) return null;
+    const day = (y) => {
+      const d = mkDate(y, +a[2], +a[3]);
+      return d && "일월화수목금토"[d.getDay()] === w[1] ? ymd(d) : "";
+    };
+    if (day(+a[1])) return null;
+    const right = day(+a[1] + 1) || day(+a[1] - 1);
+    const was = mkDate(+a[1], +a[2], +a[3]);
+    return right && was ? { wrong: ymd(was), right, wd: w[1] } : null;
+  }
+  function yearFixes(text2) {
+    const out = [], re = /\d{4}\s*[.\-/년]\s*\d{1,2}\s*[.\-/월]\s*\d{1,2}\s*일?/g;
+    let m;
+    while (m = re.exec(String(text2 || ""))) {
+      const f = fixYear(m[0], text2.slice(re.lastIndex, re.lastIndex + 8));
+      if (f) out.push(f);
+    }
+    return out;
+  }
+  function applyYearFix(items, text2) {
+    const fx = yearFixes(text2);
+    return items.map((x) => {
+      const f = fx.find((y) => y.wrong === x.date || y.right === x.date);
+      if (!f) return x;
+      const k = (d) => d.split("-").map(Number).join(". ") + ".";
+      return { ...x, date: f.right, memo: "⚠ 글에는 " + k(f.wrong) + "(" + f.wd + ")인데 " + f.wd + "요일은 " + k(f.right) + "이라 연도를 고쳐 넣음(확인 필요)" + (x.memo ? "\n" + x.memo : "") };
+    });
+  }
+  // 공문 본문에서 무엇에 관한 글인지: 「○○ 현황」 → 붙임 이름 차례로 찾음
+  function docTitle(text2) {
+    const t2 = String(text2 || ""), names = [];
+    const add = (n) => {
+      n = n.replace(/\([^)]*(?:시도명|학교명|기관명|서식|양식)[^)]*\)/g, " ").replace(/^\s*20\d{2}\s*(?:학년도|년도|년)\s*/, "").replace(/\s+/g, " ").trim();
+      if (n.length >= 4 && !names.includes(n)) names.push(n);
+    };
+    let m;
+    const q = /[「『｢]([^」』｣\n]{4,80})[」』｣]\s*(현황|계획|결과|실적)?/g;
+    while (m = q.exec(t2)) if (!/(?:법|법률|시행령|규칙|조례|규정|훈령|예규)$/.test(m[1].trim())) add(m[1] + (m[2] ? " " + m[2] : ""));
+    if (!names.length) {
+      const at = t2.search(/(?:^|\n)\s*붙\s*임/);
+      if (at >= 0) for (const ln of t2.slice(at).split("\n")) if (m = /^\s*(?:붙\s*임\s*[:：]?)?\s*(?:\d+\s*[.)]\s*)?(.{4,80}?)\s*\d+\s*부/.exec(ln)) add(m[1]);
+    }
+    if (!names.length) return "";
+    const act = /제출/.test(t2) ? "제출" : /회신/.test(t2) ? "회신" : /신청/.test(t2) ? "신청" : "", more = names.length > 1 ? " 외 " + (names.length - 1) + "건" : "";
+    return clip(names[0], 34) + more + (act && !names[0].endsWith(act) ? " " + act : "");
   }
   function extractPlace(text2) {
     const t2 = String(text2 || "");
@@ -3521,13 +3572,15 @@
       const v = cleanTitle(m[1]);
       if (v) return v.slice(0, 70);
     }
-    for (const re of [/【\s*([^】\n]{3,70})\s*】/, /\[\s*([^\]\n]{3,70})\s*\]/, /〔\s*([^〕\n]{3,70})\s*〕/, /<\s*([^>\n]{3,70})\s*>/]) {
+    for (const re of [/^\s*【\s*([^】\n]{3,70})\s*】/m, /^\s*\[\s*([^\]\n]{3,70})\s*\]/m, /^\s*〔\s*([^〕\n]{3,70})\s*〕/m, /^\s*<\s*([^>\n]{3,70})\s*>/m]) {
       m = re.exec(t2);
       if (m) {
         const v = cleanTitle(m[1]);
         if (v && !/^\d+$/.test(v)) return v.slice(0, 70);
       }
     }
+    const dt = docTitle(t2);
+    if (dt) return dt;
     const ss = sentences(t2);
     if (!ss.length) return clip(t2, 40);
     let best = "", bestSc = -999;
@@ -3600,11 +3653,12 @@
       if (!date || out.some((x) => x.date === date && x.kind === kind)) continue;
       let title = compress(s2.replace(/^[^가-힣A-Za-z0-9]+/, "").replace(/^(?:제출\s*)?(?:기한|마감|일\s*시|일정|제출일)\s*(?:및\s*장소)?\s*[:：]\s*/, "").replace(new RegExp("(?:" + DAY + ")\\s*(?:\\([월화수목금토일]\\))?", "g"), " ").replace(/(?:오전|오후)?\s*\d{1,2}\s*(?::\s*\d{2}|시(?:\s*\d{1,2}\s*분)?)(?:\s*[~\-]\s*\d{1,2}:\d{2})?/g, " ").replace(/까지|부터/g, " "));
       title = tidyTitle(title);
-      if (title.replace(/[^가-힣A-Za-z]/g, "").length < 5 || /^장소/.test(title)) title = base.title;
+      const label = /^\W*(?:(?:\d{1,2}|[가-하])\s*[.)]\s*)?(?:제출|신청|접수|회신)?\s*(?:기한|마감|기간|일\s*시|일정|제출일)[^:：\n]{0,8}[:：]/.test(s2);
+      if (label || title.replace(/[^가-힣A-Za-z]/g, "").length < 5 || /^장소/.test(title)) title = base.title;
       out.push({ kind, title: title.slice(0, 45), date, time: time || (kind === "마감" ? "18:00" : ""), place: kind === "일정" ? extractPlace(t2).replace(/^\d{1,2}\s*(?:분)?에\s*/, "") : "", prio: base.prio, memo });
       if (out.length >= 6) break;
     }
-    return out.length ? out : [{ ...base, title: (tidyTitle(base.title) || base.title).slice(0, 45), memo }];
+    return applyYearFix(out.length ? out : [{ ...base, title: (tidyTitle(base.title) || base.title).slice(0, 45), memo }], t2);
   }
   // 말투를 걷어 제목답게
   function tidyTitle(t2) {
@@ -3612,8 +3666,38 @@
   }
   // 본문에 넣을 핵심 줄(대상·장소·제출 방법·붙임 등)
   function keyLines(t2) {
-    const seen = /* @__PURE__ */ new Set();
-    return String(t2 || "").split("\n").map((x) => x.replace(/^[\s\-·•○◦▪*※□■]+/, "").replace(/^(?:\d{1,2}|[가-하])\s*[.)]\s*/, "").trim()).filter((x) => /^(?:일\s*시|시간|장\s*소|대\s*상|기\s*한|제출|신청|방법|내용|준비물|주제|붙임|유의|참고|문의|담당)[^:：\n]{0,12}[:：]/.test(x) && !seen.has(x) && seen.add(x)).slice(0, 6).map((x) => "- " + clip(x, 90)).join("\n");
+    const out = [], ls = String(t2 || "").split("\n").map((x) => x.trim()).filter(Boolean);
+    const strip = (x) => x.replace(/^[\s\-·•○◦▪*※□■]+/, "").replace(/^(?:\d{1,2}|[가-하])\s*[.)]\s*/, "").trim();
+    const KEY = /^(?:조사|제출|신청|참가|참석|지원|모집|행사|회의)?\s*(?:일\s*시|시간|장\s*소|대\s*상|기\s*한|서식|방법|내용|기간|준비물|주제|유의\s*사항|협조\s*사항|참고|문의|담당)/;
+    const push = (x) => {
+      x = "- " + clip(x.replace(/\s+/g, " "), 110);
+      if (!out.includes(x)) out.push(x);
+    };
+    for (let i = 0; i < ls.length; i++) {
+      const x = strip(ls[i]);
+      if (!KEY.test(x)) continue;
+      if (/^[^:：]{2,14}[:：]\s*\S/.test(x)) push(x);
+      else if (x.length <= 14 && /^[가-하]\s*[.)]/.test(ls[i])) {
+        const sub = [];
+        while (i + 1 < ls.length && /^\d{1,2}\s*\)/.test(ls[i + 1]) && sub.length < 5) sub.push(strip(ls[++i]));
+        if (sub.length && sub.every((y) => /^[^:：]{2,14}[:：]/.test(y))) sub.forEach(push);
+        else for (const y of sub) push(x.replace(/[:：]\s*$/, "") + ": " + y);
+      }
+      if (out.length >= 8) break;
+    }
+    return out.slice(0, 8).join("\n");
+  }
+  var RAW_MARK = "── 받은 글 ──";
+  // 저장된 내용을 핵심/원문으로 나눔(예전에 통째로 들어간 글도 핵심만 뽑아 보여 줌)
+  function splitBody(b) {
+    b = String(b || "");
+    const at = b.indexOf(RAW_MARK);
+    if (at >= 0) return { memo: b.slice(0, at).trim(), raw: b.slice(at + RAW_MARK.length).trim() };
+    if (b.length > 250) {
+      const k = keyLines(b);
+      if (k) return { memo: k, raw: b };
+    }
+    return { memo: b, raw: "" };
   }
 
   // js/holidays.js
@@ -3821,7 +3905,7 @@
     ].filter((r2) => r2[1]);
     const body = h(`<div class="detail">
     <div class="dt-meta">${rows.map(([k, v]) => "<span>" + esc(k) + "</span><b>" + esc(v) + "</b>").join("")}</div>
-    <div class="dt-body">${it.body ? esc(it.body) : '<span class="muted">내용 없음 — [고치기]에서 넣을 수 있어요.</span>'}</div>
+    <div class="dt-body">${it.body ? esc(splitBody(it.body).memo) + (splitBody(it.body).raw ? '<details class="dt-raw"><summary>📄 받은 글 전체 보기</summary><div>' + esc(splitBody(it.body).raw) + "</div></details>" : "") : '<span class="muted">내용 없음 — [고치기]에서 넣을 수 있어요.</span>'}</div>
     <div class="thumbs big" data-th></div>
   </div>`);
     if ((it.images || []).length) loadThumbs($("[data-th]", body), it.images);
@@ -3865,7 +3949,7 @@
     const el = h('<div class="item p' + (PR[it.prio] ?? 2) + (it.done ? " done" : "") + (over ? " over" : "") + (kind === "메모" ? " memo" : "") + '"><div class="item-in"><button class="chk" title="완료">' + (it.done ? "✓" : "") + '</button><div class="item-main"><div class="item-title"></div><div class="item-meta"></div>' + (it.body && opt.body !== false ? '<div class="item-body"></div>' : "") + '<div class="thumbs"></div></div><div class="item-side">' + (dd ? '<span class="dd' + (over ? " red" : dd === "D-DAY" ? " today" : "") + '">' + dd + "</span>" : "") + (it.prio && it.prio !== "보통" && kind !== "메모" ? '<span class="pr">' + it.prio + "</span>" : "") + (!it.done && kind !== "메모" ? '<span class="snz-btns"><button class="btn xs" data-s1 title="내일로 미루기">내일</button><button class="btn xs" data-s7 title="1주 뒤로 미루기">+1주</button><button class="btn xs" data-sx title="날짜 골라 미루기">⋯</button></span>' : "") + '<button class="icon-btn" data-e title="고치기">✎</button><button class="icon-btn" data-d title="지우기">🗑</button></div></div></div>');
     $(".item-title", el).textContent = it.title || "(제목 없음)";
     $(".item-meta", el).textContent = [kind && opt.showKind ? kind : "", meta].filter(Boolean).join(" · ");
-    if (it.body && opt.body !== false) $(".item-body", el).textContent = clip(it.body.split("── 받은 글 ──")[0], 160);
+    if (it.body && opt.body !== false) $(".item-body", el).textContent = clip(splitBody(it.body).memo, 160);
     $(".chk", el).onclick = () => toggleDone(it, kind);
     $("[data-e]", el).onclick = () => editItem(kind, it);
     const tt = $(".item-title", el);
@@ -4017,13 +4101,13 @@
             prio: { type: "STRING", enum: PRIOS },
             memo: { type: "STRING" }
           },
-          required: ["kind", "title"]
+          required: ["kind", "title", "date", "memo"]
         }
       }
     },
     required: ["items"]
   };
-  var AI_SYS = () => "너는 교육청·학교 행정 업무 비서다. 붙여넣은 공문·메신저 글에서 사용자가 챙겨야 할 것을 뽑는다. 마감: 제출·회신·보고 기한이 있는 일. 일정: 회의·행사·출장·연수처럼 그 시각에 가야 하는 일. 업무: 날짜 없는 할 일이나 준비할 일. 메모: 나머지 참고 내용. 오늘은 " + todayStr() + "(" + "일월화수목금토"[(/* @__PURE__ */ new Date()).getDay()] + `)이다. 날짜는 YYYY-MM-DD, 시간은 HH:MM(24시간). 연도가 없으면 가장 가까운 앞날로 본다. '관련: 부서-1234(2026. 9. 1.)' 같은 문서번호 속 날짜는 기한이 아니다. 제목은 25자 안팎의 명사형(예: 2027 운영계획 제출). 한 글에 할 일이 여러 개면 나눈다. 마감에 시간이 없으면 18:00. 없는 값은 빈 문자열. 긴급·필수·즉시 같은 말이 있으면 prio를 긴급/높음으로. 장소는 건물·방 이름만(날짜·시간 빼고). 참석 대상 명단·인사말·연락처는 항목으로 만들지 않는다. memo에는 그 일을 할 때 꼭 필요한 내용만 1~4줄로 짧게 정리한다(대상, 제출 서식, 준비물, 유의 사항 등. 줄마다 "- "로 시작). 글을 통째로 옮기지 않는다. title·date·place에 이미 있는 내용은 되풀이하지 않는다. 결과는 {"items":[...]} JSON만 쓴다.
+  var AI_SYS = () => "너는 교육청·학교 행정 업무 비서다. 붙여넣은 공문·메신저 글에서 사용자가 챙겨야 할 것을 뽑는다. 마감: 제출·회신·보고 기한이 있는 일. 일정: 회의·행사·출장·연수처럼 그 시각에 가야 하는 일. 업무: 날짜 없는 할 일이나 준비할 일. 메모: 나머지 참고 내용. 오늘은 " + todayStr() + "(" + "일월화수목금토"[(/* @__PURE__ */ new Date()).getDay()] + `)이다. 날짜는 YYYY-MM-DD, 시간은 HH:MM(24시간). 연도가 없으면 가장 가까운 앞날로 본다. '관련: 부서-1234(2026. 9. 1.)' 같은 문서번호 속 날짜는 기한이 아니다. 제목은 25자 안팎의 명사형(예: 2027 운영계획 제출). 한 글에 할 일이 여러 개면 나눈다. 마감에 시간이 없으면 18:00. 없는 값은 빈 문자열. 긴급·필수·즉시 같은 말이 있으면 prio를 긴급/높음으로. 장소는 건물·방 이름만(날짜·시간 빼고). 참석 대상 명단·인사말·연락처는 항목으로 만들지 않는다. 공문 하나로 여러 서식을 같은 날까지 내면 한 건으로 묶고, 제목은 무엇을 내는지로 쓴다('제출기한/방법' 같은 항목 이름을 제목으로 쓰지 않는다). 조사 대상 기간(예: 2026.3.1.~2027.2.28.)은 일정이 아니다. memo에는 그 일을 할 때 꼭 필요한 내용만 1~4줄로 짧게 정리한다(대상, 제출 서식, 준비물, 유의 사항 등. 줄마다 "- "로 시작). 글을 통째로 옮기지 않는다. title·date·place에 이미 있는 내용은 되풀이하지 않는다. 결과는 {"items":[...]} JSON만 쓴다.
 [예시] 글: "* 일시 및 장소: 2026. 12. 8.(화) 10:00~15:00, 부산아시아드시티 1층 누리움홀 ** 10시까지 참석자 등록" → [{"kind":"일정","title":"하반기 시민감사관 워크숍","date":"2026-12-08","time":"10:00","end_date":"","place":"부산아시아드시티 1층 누리움홀","prio":"보통"}] / 글: "운영계획을 12. 18.(금)까지 업무관리시스템으로 제출, 붙임 서식 작성" → [{"kind":"마감","title":"운영계획 제출(업무관리시스템)","date":"2026-12-18","time":"18:00",...}]`;
   function rowEl(r) {
     const el = h(`<div class="pc-row"><input type="checkbox" class="pc-on" checked>
@@ -4043,7 +4127,7 @@
   function submitInfo(t) {
     t = String(t || "");
     const bits = [];
-    const hows = [[/업무\s*관리\s*시스템|K-?에듀파인|에듀파인\s*(?:문서|공문)?\s*(?:으로)?\s*(?:회신|제출|보고)/, "업무관리시스템"], [/공문\s*(?:으로\s*)?(?:회신|제출|보고)/, "공문 회신"], [/구글\s*(?:폼|설문)|설문\s*(?:링크|조사\s*(?:링크|참여))|forms\.gle|docs\.google\.com\/forms/i, "온라인 설문"], [/업무\s*포털\s*메신저|메신저(?:로)?\s*(?:제출|회신|송부)/, "메신저"], [/전자\s*우편|이메일|e-?mail|메일(?:로)?\s*(?:제출|회신|송부|발송)/i, "메일"], [/팩스|FAX/i, "팩스"], [/나이스|NEIS/i, "나이스"], [/방문\s*제출|직접\s*제출/, "방문 제출"], [/우편\s*(?:제출|발송)|등기/, "우편"]];
+    const hows = [[/업무\s*관리\s*시스템|K-?에듀파인|에듀파인\s*(?:문서|공문)?\s*(?:으로)?\s*(?:회신|제출|보고)/, "업무관리시스템"], [/공문\s*(?:으로\s*)?(?:회신|제출|보고)/, "공문 회신"], [/구글\s*(?:폼|설문)|설문\s*(?:링크|조사\s*(?:링크|참여))|forms\.gle|docs\.google\.com\/forms/i, "온라인 설문"], [/업무\s*포털\s*메신저|메신저(?:로)?\s*(?:제출|회신|송부)/, "메신저"], [/전자\s*우편|이메일|e-?mail|메일(?:로)?\s*(?:제출|회신|송부|발송)/i, "메일"], [/팩스|FAX/i, "팩스"], [/전자\s*문서(?:로)?\s*(?:제출|회신|발송)/, "전자문서"], [/(?:나이스|NEIS)\)?\s*(?:에|로|으로)?\s*(?:직접\s*)?(?:제출|입력|등록|신청)/i, "나이스"], [/방문\s*제출|직접\s*제출/, "방문 제출"], [/우편\s*(?:제출|발송)|등기/, "우편"]];
     for (const [re, name] of hows) if (re.test(t) && !bits.includes(name)) bits.push(name);
     const out = [];
     if (bits.length) out.push("📮 " + bits.slice(0, 2).join("·"));
@@ -4160,6 +4244,8 @@
       } }).then((r) => {
         let items = readItems(r.text) || [];
         items = items.map((x) => ({ ...x, kind: ["마감", "일정", "업무", "메모"].includes(x.kind) ? x.kind : "업무", title: unmask(x.title, table2), memo: unmask(x.memo || "", table2).slice(0, 600), place: unmask(x.place || "", table2), date: /^\d{4}-\d{2}-\d{2}$/.test(x.date || "") ? x.date : "", time: /^\d{2}:\d{2}$/.test(x.time || "") ? x.time : "" }));
+        const km = keyLines(text2);
+        items = applyYearFix(items.map((x) => ({ ...x, memo: x.memo.trim() || km })), text2);
         if (!body.isConnected) return;
         const sec = Math.round((Date.now() - t0) / 1e3);
         if (!items.length) return done('AI가 뽑을 항목을 찾지 못해 규칙으로 읽은 결과를 그대로 둡니다. <button class="btn xs" data-retry>다시 시도</button>');
@@ -4182,7 +4268,7 @@
     if (useAI) runAI();
     const rows = await result;
     if (!rows) return;
-    for (const r of rows) addItem(r.kind, { ...r, time: r.time || (r.kind === "마감" && r.date ? "18:00" : ""), memo: void 0, body: r.memo ? r.memo + "\n\n── 받은 글 ──\n" + text2 : text2 });
+    for (const r of rows) addItem(r.kind, { ...r, time: r.time || (r.kind === "마감" && r.date ? "18:00" : ""), memo: void 0, body: r.memo ? r.memo + "\n\n" + RAW_MARK + "\n" + text2 : text2 });
     toast(rows.length + "건 등록했습니다: " + rows.map((r) => r.kind).join("·"));
   }
   var eduDraw = null;
