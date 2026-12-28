@@ -347,7 +347,7 @@
         sub: "Admin Desk",
         tagline: "교육행정 업무 데스크 · 행정직·관리직용",
         version: "1.3.1",
-        build: "1228.1035",
+        build: "1228.1040",
         // 묶을 때 날짜·시각이 들어갑니다(새 버전이 적용됐는지 확인용)
         credit: "Made by SmartVibe",
         maker: "SmartVibe",
@@ -10817,7 +10817,7 @@ function out(o) {
     const ty = has ? L.year + L.shift : y;
     const imp = `<button class="btn ${has ? "" : "primary"}" data-imp>📂 ${has ? "다른 엑셀 불러오기" : "전임자 업무 엑셀 불러오기"}</button>`;
     const exp = `<select class="inp sm" data-y style="width:auto">${[y, y - 1].map((v) => `<option value="${v}">${v}년</option>`).join("")}</select><button class="btn" data-exp>📥 내 업무 엑셀로 받기</button>`;
-    const page = h(`<div class="page"><div class="page-head"><h2>🗂 작년 업무 참고</h2><p class="muted small">전임자(또는 내가) 작년에 <b>몇 월에 어떤 일을 했는지</b> 월별로 훑어보고, 필요한 일만 가져옵니다.</p></div>
+    const page = h(`<div class="page ly-page"><div class="page-head"><h2>🗂 작년 업무 참고</h2><p class="muted small">전임자(또는 내가) 작년에 <b>몇 월에 어떤 일을 했는지</b> 월별로 훑어보고, 필요한 일만 가져옵니다.</p></div>
       ${has ? `<div class="card"><div class="row between wrap gap"><div class="small"><b>${esc(L.file || "")}</b> <span class="muted">· ${lySpan(L.items)} · ${L.items.length}건 · 다른 엑셀은 이 화면에 끌어다 놓아도 돼요</span></div><div class="row gap wrap"><label class="row gap small">가져올 해 <select class="inp sm" data-ty style="width:auto">${[.../* @__PURE__ */ new Set([y, y + 1, ty])].sort().map((v) => `<option value="${v}" ${v === ty ? "selected" : ""}>${v}년</option>`).join("")}</select></label>${imp}<button class="btn ghost" data-clear>지우기</button>${exp}</div></div></div><div data-list></div>` : `<div class="drop big" data-ly-drop style="margin-bottom:14px"><span class="drop-icon">📂</span><b>전임자 업무 엑셀을 여기에 끌어다 놓으세요</b><small>누르면 파일을 고를 수 있어요</small></div><div class="card"><h3>불러올 수 있는 엑셀</h3><ul class="small ly-help"><li><b>업무관리시스템 문서 목록</b> — 제목 · 결재권자 · 등록일자 · 수신(발신)자 칸이 있는 엑셀</li><li><b>인수인계용 업무표</b> — '월'과 '업무내용' 칸이 있는 표</li><li><b>AD에서 받은 엑셀</b> — 아래 [내 업무 엑셀로 받기]로 만든 파일</li></ul><div class="row gap wrap">${imp}${exp}</div><p class="muted small">파일 내용은 이 브라우저에만 저장됩니다. 옛 형식(.xls)은 엑셀에서 .xlsx로 다시 저장해 주세요.</p></div>`}</div>`);
     el.appendChild(page);
     $("[data-exp]", page).onclick = () => lyExport($("[data-y]", page).value).catch((e) => toast("엑셀을 만들지 못했어요: " + e.message, 4e3));
